@@ -1,5 +1,7 @@
 # beleleuOS — macOS-inspired Linux distro (starter)
 
+made with claude help
+
 beleleuOS is a tiny, experimental Linux distribution project with a macOS-inspired
 design direction. It is **not macOS**, does not contain Apple's proprietary
 system components, and does not use Apple's copyrighted wallpapers, icons, fonts,
@@ -8,6 +10,8 @@ or branding.
 The first milestone is a bootable Linux kernel + BusyBox shell. This starter
 builds those components from source inside your Linux build VM. Ubuntu/Debian
 may be used as the *build environment only*; beleleuOS itself is not based on them.
+
+https://beleleuos-downloads.vercel.app/
 
 ## Design direction
 
@@ -55,15 +59,12 @@ then `X` to exit QEMU.
 
 ## Current status
 
-This is a **minimal bootable starter**, not a finished graphical distribution.
-It currently has a Linux kernel, BusyBox tools, and a shell. A graphical
-macOS-inspired desktop, installer, package manager, and update system are
-future milestones.
+first beleleuOS boot reachead on QEMU it show the build.sh correctly and now i am moving on to the second stage,
 
 ## Next milestones
 
-1. Add networking and useful command-line tools.
-2. Add a package format and package manager.
+1. Add networking and useful command-line tools.👍
+2. Add a package format and package manager.👍
 3. Add a graphical stack (Wayland + a desktop shell, or KDE Plasma).
 4. Design an original dock, top bar, icons, and theme.
 5. Build a bootable ISO and installer.
