@@ -1,0 +1,19 @@
+#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+
+hostname -F /etc/hostname
+
+echo ""
+echo "---------------------------"
+echo "   bem-vindo ao beleleuOS  "
+echo ""
+echo "  uma distro por beleleu   "
+echo "---------------------------"
+echo ""
+
+ip link set eth0 up
+udhcpc -i eth0 -b

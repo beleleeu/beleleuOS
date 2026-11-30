@@ -13,7 +13,7 @@ BUSYBOX_VERSION="${BUSYBOX_VERSION:-1.36.1}"
 
 mkdir -p "$WORK" "$OUT"
 rm -rf "$ROOTFS"
-mkdir -p "$ROOTFS"/{dev,proc,sys,run,tmp,etc,root}
+mkdir -p "$ROOTFS"/{dev,proc,sys,run,tmp,etc,root,home,var/log,var/run}
 cp -a "$ROOT/rootfs/." "$ROOTFS/"
 
 fetch_extract() {
