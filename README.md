@@ -9,6 +9,8 @@ The first milestone is a bootable Linux kernel + BusyBox shell. This starter
 builds those components from source inside your Linux build VM. Ubuntu/Debian
 may be used as the *build environment only*; beleleuOS itself is not based on them.
 
+https://beleleuos-downloads.vercel.app/
+
 ## Design direction
 
 - Clean desktop with a top panel and dock-like launcher (planned)
