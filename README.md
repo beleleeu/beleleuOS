@@ -55,15 +55,12 @@ then `X` to exit QEMU.
 
 ## Current status
 
-This is a **minimal bootable starter**, not a finished graphical distribution.
-It currently has a Linux kernel, BusyBox tools, and a shell. A graphical
-macOS-inspired desktop, installer, package manager, and update system are
-future milestones.
+first beleleuOS boot reachead on QEMU it show the build.sh correctly and now i am moving on to the second stage,
 
 ## Next milestones
 
-1. Add networking and useful command-line tools.
-2. Add a package format and package manager.
+1. Add networking and useful command-line tools.👍
+2. Add a package format and package manager.👍
 3. Add a graphical stack (Wayland + a desktop shell, or KDE Plasma).
 4. Design an original dock, top bar, icons, and theme.
 5. Build a bootable ISO and installer.
