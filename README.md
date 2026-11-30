@@ -1,5 +1,7 @@
 # beleleuOS — macOS-inspired Linux distro (starter)
 
+made with claude help
+
 beleleuOS is a tiny, experimental Linux distribution project with a macOS-inspired
 design direction. It is **not macOS**, does not contain Apple's proprietary
 system components, and does not use Apple's copyrighted wallpapers, icons, fonts,
