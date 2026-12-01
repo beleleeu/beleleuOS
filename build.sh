@@ -60,7 +60,7 @@ make -j"$(nproc)" bzImage
 
 echo "[beleleuOS] Creating initramfs"
 cd "$ROOTFS"
-find . -print0 | cpio --null -ov --format=newc | gzip -9 > "$OUT/initramfs.cpio.gz"
+find . -print0 | cpio --null -ov --format=newc -R 0:0 | gzip -9 > "$OUT/initramfs.cpio.gz"
 cp "$WORK/linux-src/arch/x86/boot/bzImage" "$OUT/bzImage"
 
 cat > "$OUT/BUILD-INFO.txt" <<INFO
