@@ -5,9 +5,50 @@ mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
 
-chown beleleu:beleleu /home/beleleu
-
 hostname -F /etc/hostname
+
+mkdir -p /data
+if mount -t ext4 /dev/vda /data; then
+  echo "disco montado"
+
+  mkdir -p /data/etc
+
+  # Copia os arquivos de configuracao que ainda nao existem
+  for item in /etc/* /etc/.[!.]* /etc/..?*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+
+    name=${item##*/}
+
+    case "$name" in
+      passwd|group|shadow) continue ;;
+    esac
+
+    if [ ! -e "/data/etc/$name" ]; then
+      cp -a "$item" /data/etc/
+    fi
+  done
+
+  # Garante que os arquivos de usuarios existam
+  for file in passwd group shadow; do
+    if [ ! -f "/data/etc/$file" ]; then
+      cp -p "/etc/$file" "/data/etc/$file"
+    fi
+  done
+
+  # Monta o /etc persistente
+  mount --bind /data/etc /etc
+
+  # Persistencia do home
+  if [ ! -d /data/home/beleleu ]; then
+    mkdir -p /data/home/beleleu
+    chown beleleu:beleleu /data/home/beleleu
+  fi
+
+  mount --bind /data/home /home
+else
+  echo "sem disco"
+  chown beleleu:beleleu /home/beleleu
+fi
 
 echo ""
 echo "---------------------------"

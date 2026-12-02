@@ -11,4 +11,5 @@ qemu-system-x86_64 \
   -kernel "$ROOT/out/bzImage" \
   -initrd "$ROOT/out/initramfs.cpio.gz" \
   -append "console=ttyS0 rdinit=/init" \
+  -drive file="$ROOT/disk.img",format=raw,if=virtio \
   -nographic

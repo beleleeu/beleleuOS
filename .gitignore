@@ -1,5 +1,4 @@
 work/
 out/
 *.logs
-rootfs/etc/shadow
-rootfs/etc/shadow
+disk.img
