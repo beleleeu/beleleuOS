@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# beleleuOS distro linux feita pelo dc: beleleeu com ajuda do chatgpt e claude somnet 5.5(o gratis)
+# beleleuOS distro linux feita pelo github:beleleeu  com ajuda do chatgpt e claude somnet 5.5(o gratis)
 # feita e rodando dentro de uma maquina virtual, nao diretamente na maquina
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -55,6 +55,15 @@ scripts/config --enable SERIAL_8250
 scripts/config --enable SERIAL_8250_CONSOLE
 scripts/config --enable TTY
 scripts/config --disable WERROR
+scripts/config --enable VT
+scripts/config --enable VT_CONSOLE
+scripts/config --enable VT_HW_CONSOLE_BINDING
+scripts/config --enable VGA_CONSOLE
+scripts/config --enable DRM
+scripts/config --enable DRM_VIRTIO_GPU
+scripts/config --enable DRM_VIRTIO_GPU_KMS
+scripts/config --enable DRM_FBDEV_EMULATION
+
 make olddefconfig
 make -j"$(nproc)" bzImage
 

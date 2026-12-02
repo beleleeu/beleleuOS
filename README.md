@@ -12,6 +12,7 @@ builds those components from source inside your Linux build VM. Ubuntu/Debian
 may be used as the build environment only; beleleuOS itself is not based on them.
 
 https://beleleuos-downloads.vercel.app/
+
 Design direction
 
     Clean desktop with a top panel and dock-like launcher (planned)
@@ -117,7 +118,7 @@ Phase 6 — Distribution
 
 Project progress
 
-urrent phase: Phase 3 — Graphical Environment
+Current phase: Phase 3 — Graphical Environment
 
 beleleuOS has completed its initial core system milestone. The next step is
 bringing graphics to the system and creating its first visual interface.

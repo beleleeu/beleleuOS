@@ -6,10 +6,13 @@ if [[ ! -f "$ROOT/out/bzImage" || ! -f "$ROOT/out/initramfs.cpio.gz" ]]; then
   exit 1
 fi
 qemu-system-x86_64 \
-  -m 1024 \
+  -m 2G \
   -smp 2 \
   -kernel "$ROOT/out/bzImage" \
   -initrd "$ROOT/out/initramfs.cpio.gz" \
-  -append "console=ttyS0 rdinit=/init" \
+  -append "console=tty0 rdinit=/init" \
   -drive file="$ROOT/disk.img",format=raw,if=virtio \
-  -nographic
+  -vga virtio \
+  -display gtk \
+  -serial stdio \
+  -monitor none
