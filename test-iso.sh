@@ -86,17 +86,13 @@ run_case() { # $1 = nome, resto = args de firmware
   else
     DESC="screendump do splash"; check false
   fi
-  if grep -q "compilado SEM export do SquareLine" "$log"; then
-    echo "  AVISO interface SquareLine nao incluida no build (gui/squareline/ vazio)"
-  else
-    DESC="interface SquareLine carregada";      check wait_for "$log" "\[7/7\] Interface SquareLine" 30
-    sleep 2
-    monitor "$mon" "screendump $T/$name-ui.ppm"
-    if [[ -f "$T/$name-ui.ppm" ]]; then
-      read -r nonblack red res < <(analyze "$T/$name-ui.ppm")
-      echo "       SquareLine: $res, nao-preto ${nonblack}%"
-      DESC="interface SquareLine nao esta preta"; check awk "BEGIN{exit !($nonblack > 20)}"
-    fi
+  DESC="interface carregada (area de trabalho ou SquareLine)"; check wait_for "$log" "\[7/7\] Interface carregada" 30
+  sleep 2
+  monitor "$mon" "screendump $T/$name-ui.ppm"
+  if [[ -f "$T/$name-ui.ppm" ]]; then
+    read -r nonblack red res < <(analyze "$T/$name-ui.ppm")
+    echo "       interface: $res, nao-preto ${nonblack}%"
+    DESC="interface nao esta preta"; check awk "BEGIN{exit !($nonblack > 20)}"
   fi
   DESC="login de recuperacao no ttyS0";         check wait_for "$log" "login:" 20
   DESC="GUI sem erros fatais";                  check bash -c "! grep -qE 'ERRO:|drmModeAtomicCommit failed' '$log'"

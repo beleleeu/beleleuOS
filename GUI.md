@@ -25,10 +25,11 @@ Analisando o driver `lvgl/src/drivers/display/drm/lv_linux_drm.c` da 9.2.2:
 
 | Arquivo | Funcao |
 |---|---|
-| `gui/main.c` | sessao grafica: diagnostico DRM/entrada, tela de teste, SquareLine, contadores de frames |
+| `gui/main.c` | sessao grafica: diagnostico DRM/entrada, tela de teste, carrega a interface, contadores de frames |
+| `gui/desktop/` | area de trabalho do beleleuOS (barra, menu, dock, janelas, temas) |
+| `gui/cursor.c` | cursor: seta, mao sobre clicavel, mao clicando; estado hover |
 | `gui/lv_conf.h` | 32 bits, malloc da libc, logs, DRM + evdev, fontes Montserrat |
-| `gui/CMakeLists.txt` | compila LVGL (`../lvgl`) + `gui/squareline/**/*.c` |
-| `gui/squareline/` | **coloque aqui o export do SquareLine** |
+| `gui/CMakeLists.txt` | compila LVGL (`../lvgl`) + `gui/desktop` (ou um export SquareLine em `gui/squareline/`, se existir) |
 | `rootfs/usr/bin/beleleu-session` | tty1: tenta a GUI, cai no login em texto se falhar |
 | `rootfs/etc/inittab` | tty1 = GUI, tty2 e ttyS0 = login de recuperacao |
 | `build.sh` | + LVGL 9.2.2, patch, GUI, libs, configs de kernel (evdev, USB HID, EFI) |
@@ -36,15 +37,14 @@ Analisando o driver `lvgl/src/drivers/display/drm/lv_linux_drm.c` da 9.2.2:
 
 ## Atualizar a copia da VM Ubuntu
 
-O `main.c`, `CMakeLists.txt` e `lv_conf.h` antigos nao estavam no git. Guarde-os antes:
-
 ```sh
 cd ~/Downloads/beleleuOS
-mkdir -p ../beleleuOS-backup && cp -a gui lv_conf.h ../beleleuOS-backup/ 2>/dev/null
-mv gui gui.bak            # libera o caminho para o git
-git pull
-cp -a gui.bak/squareline/. gui/squareline/   # export original do SquareLine
+git restore gui           # desfaz a exclusao local da pasta gui/
+git pull                  # traz a versao nova (desktop/, cursor.c ...)
 ```
+
+Se `git pull` reclamar de arquivos locais, `git status` mostra quais; mova-os para fora
+antes (nao apague sem olhar).
 
 Se o seu `lvgl/` local nao for a 9.2.2 limpa, apague-o: o `build.sh` baixa a tag `v9.2.2`.
 
@@ -64,7 +64,16 @@ SKIP_KERNEL=1 ./build.sh    # depois: so rootfs + GUI
 
 ## Uso
 
-- A GUI abre sozinha no tty1. Splash de 3 s (retangulo vermelho), depois o SquareLine.
+- A GUI abre sozinha no tty1. Splash de 3 s (retangulo vermelho), depois a area de trabalho.
+- **beleleuOS** (canto superior esquerdo) abre o menu, como o botao Iniciar: aplicativos,
+  "Fixar"/"Na dock" para escolher o que fica na dock, tema e Sair/Reiniciar/Desligar.
+- Dock embaixo: clique abre o app; o traco embaixo do icone indica janela aberta.
+- Janelas: arraste pela barra de titulo, clique em qualquer parte traz para frente.
+- Temas: Escuro, Claro, Hacker. Tema e dock ficam em `/etc/beleleu/tema` e
+  `/etc/beleleu/dock` (persistem se houver disco).
+- Leve: sem desfoque nem animacao; o fundo e calculado uma vez por tema e depois so copiado;
+  janelas solidas (o LVGL pula o que fica coberto). Texto sem acentos porque as fontes
+  embutidas do LVGL so tem ASCII.
 - **Ctrl+Alt+Backspace**: sai da GUI e mostra o login em texto (nao reabre neste boot).
 - Se a GUI falhar 3 vezes ou nao houver DRM, o tty1 vira login em texto.
 - Login de recuperacao tambem no terminal do QEMU (`-serial stdio`, ttyS0).

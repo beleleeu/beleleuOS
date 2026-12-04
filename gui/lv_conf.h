@@ -37,8 +37,10 @@
 #define LV_USE_ASSERT_MALLOC        1
 
 /* Drivers Linux */
+#ifndef BELELEU_HOST_PREVIEW    /* preview no PC de desenvolvimento nao tem DRM */
 #define LV_USE_LINUX_DRM 1
 #define LV_USE_EVDEV     1
+#endif
 
 /* Fontes Montserrat usadas normalmente pelo SquareLine. Se o export do
  * SquareLine usar outro tamanho, habilite-o aqui (o erro de link mostra

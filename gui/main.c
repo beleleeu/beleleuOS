@@ -41,8 +41,11 @@
 #include <xf86drmMode.h>
 #include <drm_fourcc.h>
 
-#ifdef HAVE_SQUARELINE
+#include "cursor.h"
+#if defined(HAVE_SQUARELINE)
 #include "ui.h"
+#else
+#include "desktop/desktop.h"
 #endif
 
 /* ------------------------------------------------------------------ log */
@@ -268,6 +271,13 @@ static int kbd_exit_requested(void)
 /* ------------------------------------------------------ frame counters */
 
 static volatile sig_atomic_t g_quit;
+static int g_user_exit;
+
+/* chamado pelo menu da area de trabalho ("Sair para o terminal") */
+void beleleu_request_exit(void)
+{
+    g_user_exit = 1;
+}
 static void on_signal(int s)
 {
     LV_UNUSED(s);
@@ -324,18 +334,6 @@ static lv_obj_t * build_test_screen(int32_t w, int32_t h, const char * status)
     lv_obj_set_style_text_color(res, lv_color_hex(0x8A8F98), 0);
     lv_obj_align(res, LV_ALIGN_BOTTOM_MID, 0, -16);
     return scr;
-}
-
-static lv_obj_t * build_cursor(void)
-{
-    lv_obj_t * c = lv_obj_create(lv_layer_sys());
-    lv_obj_set_size(c, 14, 14);
-    lv_obj_set_style_radius(c, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(c, lv_color_white(), 0);
-    lv_obj_set_style_border_color(c, lv_color_black(), 0);
-    lv_obj_set_style_border_width(c, 2, 0);
-    lv_obj_remove_flag(c, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    return c;
 }
 
 /* ---------------------------------------------------------------- main */
@@ -407,12 +405,13 @@ int main(int argc, char ** argv)
 
     /* ---- entrada ---- */
     int itype = DEV_NONE;
+    lv_indev_t * mouse = NULL;
     const char * ipath = input_pick(&itype);
     if(ipath) {
-        lv_indev_t * mouse = lv_evdev_create(LV_INDEV_TYPE_POINTER, ipath);
+        mouse = lv_evdev_create(LV_INDEV_TYPE_POINTER, ipath);
         if(mouse) {
             lv_indev_set_display(mouse, disp);
-            lv_indev_set_cursor(mouse, build_cursor());
+            lv_indev_set_cursor(mouse, beleleu_cursor_create());
             glog("[5/7] mouse: %s (%s)", ipath, itype == DEV_ABS_POINTER ? "absoluto" : "relativo");
         }
         else glog("AVISO: lv_evdev_create(%s) falhou", ipath);
@@ -429,7 +428,7 @@ int main(int argc, char ** argv)
     if(getenv("BELELEU_SPLASH_MS")) splash_ms = atol(getenv("BELELEU_SPLASH_MS"));
     int ui_loaded = 0;
 #ifndef HAVE_SQUARELINE
-    glog("AVISO: compilado SEM export do SquareLine (gui/squareline/ vazio) - so tela de teste");
+    glog("sem export do SquareLine: usando a area de trabalho beleleuOS (gui/desktop)");
 #endif
 
     long t0 = now_ms(), last_report = t0;
@@ -441,12 +440,15 @@ int main(int argc, char ** argv)
         long t = now_ms();
 
         if(!ui_loaded && !test_only && t - t0 >= splash_ms && g_flush_start > 0) {
-#ifdef HAVE_SQUARELINE
             lv_obj_t * old = lv_screen_active();
+#ifdef HAVE_SQUARELINE
             ui_init();
-            if(lv_screen_active() != old) lv_obj_delete(old);
-            glog("[7/7] Interface SquareLine carregada (tela ativa %p)", (void *)lv_screen_active());
+            glog("[7/7] Interface carregada: SquareLine");
+#else
+            beleleu_desktop_init();
+            glog("[7/7] Interface carregada: area de trabalho beleleuOS");
 #endif
+            if(lv_screen_active() != old) lv_obj_delete(old);
             ui_loaded = 1;
         }
 
@@ -461,6 +463,11 @@ int main(int argc, char ** argv)
                  g_flush_start, g_flush_done);
             last_frames = g_refr;
             last_report = t;
+        }
+        beleleu_cursor_update(mouse);
+        if(g_user_exit) {
+            glog("saida pedida pelo menu: voltando ao terminal");
+            break;
         }
         if(kbd_exit_requested()) {
             glog("Ctrl+Alt+Backspace: saindo para o terminal");
