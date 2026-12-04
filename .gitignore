@@ -2,3 +2,5 @@ work/
 out/
 *.logs
 disk.img
+lvgl/
+*.bak/

@@ -1,0 +1,46 @@
+#!/bin/sh
+# beleleu-session — roda no tty1 (inittab). Tenta a interface grafica e,
+# se ela nao puder rodar, falhar ou o usuario sair (Ctrl+Alt+Backspace),
+# entrega o login em texto normal. O sistema nunca fica sem terminal.
+#
+# Desligar a GUI: parametro de kernel "beleleu.gui=0" (entrada de
+# recuperacao do GRUB) ou criar /etc/beleleu/nogui.
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+LOG=/var/log/beleleu-gui.log
+FAILS=/run/beleleu-gui.fails
+OFF=/run/beleleu-gui.off
+MAX_FAILS=3
+
+login_text() {
+  exec /sbin/getty -L 38400 tty1 vt100
+}
+
+mkdir -p /run /var/log
+grep -q 'beleleu.gui=0' /proc/cmdline 2>/dev/null && login_text
+[ -e /etc/beleleu/nogui ] && login_text
+[ -e "$OFF" ] && login_text
+[ -x /usr/bin/beleleuOS_GUI ] || login_text
+ls /dev/dri/card* >/dev/null 2>&1 || { echo "beleleuOS: sem DRM, usando terminal" >> "$LOG"; login_text; }
+
+n=$(cat "$FAILS" 2>/dev/null || echo 0)
+if [ "$n" -ge "$MAX_FAILS" ]; then
+  echo "beleleuOS: interface falhou $n vezes, ficando no terminal" >> "$LOG"
+  login_text
+fi
+
+echo "==== $(date) inicio da sessao grafica ====" >> "$LOG"
+/usr/bin/beleleuOS_GUI >> "$LOG" 2>&1
+rc=$?
+echo "==== saiu com codigo $rc ====" >> "$LOG"
+
+if [ "$rc" -eq 0 ]; then
+  # saida pedida pelo usuario: nao reabrir a GUI neste boot
+  touch "$OFF"
+else
+  echo $((n + 1)) > "$FAILS"
+fi
+clear 2>/dev/null
+echo "Interface grafica encerrada (codigo $rc). Log: $LOG"
+echo "Para reabrir: rm $OFF; ou rode beleleuOS_GUI como root."
+login_text
