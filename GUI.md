@@ -1,90 +1,173 @@
-# Interface grafica e ISO do beleleuOS
+# Interface grafica do beleleuOS
 
-## Por que a tela ficava preta
+Interface propria feita com **LVGL 9.2.2**, desenhada pelo processador direto no
+DRM (sem X11, sem Wayland, sem 3D). Alvo: rodar em 512 MB de RAM e 1 CPU.
 
-Analisando o driver `lvgl/src/drivers/display/drm/lv_linux_drm.c` da 9.2.2:
+## Estado real (leia antes de testar)
 
-1. **`lv_linux_drm_set_file()` nao era chamado (ou falhava).** `lv_linux_drm_create()`
-   so cria um display 800x480 sem abrir a placa. Quem abre `/dev/dri/cardN`, escolhe
-   conector/CRTC/plano, cria os dumb buffers e chama `lv_display_set_buffers()` e o
-   `lv_linux_drm_set_file()`. A "resolucao detectada de 800x480" e exatamente o valor
-   padrao do `lv_display_create(800, 480)`, sinal de que a placa nunca foi aberta.
-   Forcar `lv_display_set_resolution(1920,1080)` nao cria buffers DRM, entao nenhum
-   pixel chegava a tela.
-2. **`LV_COLOR_DEPTH 16`** (padrao do `lv_conf_template.h`) faz o driver pedir um plano
-   `RGB565`. O virtio-gpu so oferece `XRGB8888/ARGB8888`, entao o driver para em
-   "Cannot find plane". Com `LV_USE_LOG 0` esse erro nao aparecia.
-3. **Bug do LVGL 9.2.2:** quando `drmModeAtomicCommit` falha, `drm_dev->req` e liberado
-   mas nao zerado; `drm_flush_wait()` faz `poll()` para sempre. O programa fica "rodando"
-   com tela preta e sem log. O `build.sh` aplica um patch de uma linha (`beleleuOS-patch`).
-4. A resolucao: o driver usa o primeiro modo do conector (no QEMU sem opcoes, 1280x800).
-   Para 1920x1080 o QEMU agora usa `-device virtio-vga,xres=1920,yres=1080`; o programa
-   nao muda mais a resolucao por conta propria (em modo DIRECT ela tem que ser a do DRM).
+| O que | Situacao |
+|---|---|
+| Codigo C da interface (`gui/`) | checado contra os headers do Linux x86_64 (glibc) com `-Wall -Wextra`: sem erros nem avisos |
+| Funcionamento das telas | rodado numa previa no Windows (LVGL em memoria, mouse/teclado simulados): todos os apps abrem, editam, fecham, sem travar |
+| Compilacao real com cmake + gcc no Linux | **nao testada** |
+| Boot da ISO (QEMU, VirtualBox ou PC real) | **nao testado** |
+| Driver DRM, mouse/teclado evdev, terminal (forkpty), login com senha | so funcionam no Linux de verdade, **nao testados** nesta versao |
+
+Ou seja: compila e desenha na previa, mas ninguem ainda ligou esta versao numa maquina.
+O roteiro de teste abaixo existe para isso.
+
+## Compilar e gerar a ISO (Ubuntu/Debian 22.04 ou mais novo)
+
+```sh
+sudo apt install -y git build-essential bc bison flex libssl-dev libelf-dev cpio gzip \
+  wget xz-utils perl cmake pkg-config libdrm-dev libcrypt-dev python3 \
+  grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools qemu-system-x86 ovmf
+cd beleleuOS
+./build.sh                  # 1a vez: baixa e compila kernel, BusyBox, LVGL e a GUI (demora)
+SKIP_KERNEL=1 ./build.sh    # depois: so rootfs + GUI (rapido)
+./make-iso.sh               # gera out/beleleuOS.iso (BIOS + UEFI)
+```
+
+Se o kernel ja tinha sido compilado antes desta versao, rode **sem** `SKIP_KERNEL`
+uma vez: foram ligados drivers novos (video do VirtualBox/PC real, PS/2, SATA).
+No fim do build o script avisa se algum driver importante nao ficou ligado.
+
+## Testar
+
+### QEMU (automatico)
+
+```sh
+./test-iso.sh       # boota a ISO sem janela (BIOS e, com ovmf, UEFI) e confere o log serial
+```
+
+Ele espera: GUI iniciando, placa DRM utilizavel, tela 1920x1080, primeiro quadro,
+mouse/tablet detectado, interface carregada, tela nao preta, login no ttyS0 e nenhum
+`ERRO:`. Logs e capturas ficam em `out/test/`. Codigo 0 = passou.
+
+### QEMU (na janela)
+
+```sh
+./run-iso.sh            # BIOS
+./run-iso.sh uefi       # UEFI
+```
+
+### VirtualBox
+
+1. Nova VM: tipo Linux / Other Linux (64-bit), **512 MB** de RAM, 1 CPU.
+2. Tela: controladora grafica **VMSVGA**, 16 MB ou mais. Sem aceleracao 3D.
+3. Armazenamento: coloque `out/beleleuOS.iso` no CD.
+4. (Opcional) EFI: Sistema > Habilitar EFI, para testar o boot UEFI.
+5. Ligue. No GRUB escolha "beleleuOS".
+
+Se a tela ficar preta ou cair em texto: veja "Problemas" abaixo.
+
+### PC real
+
+Grave a ISO num pendrive (`sudo dd if=out/beleleuOS.iso of=/dev/sdX bs=4M status=progress`,
+com o `sdX` do **pendrive**; confira com `lsblk`, isso apaga o pendrive). Em PC sem driver
+de video proprio no kernel, a imagem vem do framebuffer do firmware (simpledrm), na
+resolucao que o GRUB/UEFI deixar.
+
+## Login e senhas
+
+- Usuarios de fabrica: `beleleu` e `root`, senha **`123`** (troque com `passwd` no Terminal).
+- Por padrao a GUI entra direto como `beleleu`. Desligar: Ajustes > Sessao.
+
+## Persistencia (o que sobrevive ao desligar)
+
+A ISO roda da RAM. Para guardar `/home` e `/etc`, o sistema monta um disco ext4/ext2:
+
+1. com o rotulo **`BELELEU_DATA`** (qualquer disco: virtio, SATA, USB); ou
+2. `/dev/vda` sem rotulo (QEMU, como antes: `DISK=disk.img ./run-iso.sh`).
+
+Discos sem esse rotulo nunca sao montados, para nao mexer em outros sistemas.
+
+Criar o disco no QEMU, no Linux de fora:
+
+```sh
+truncate -s 1G disk.img && mkfs.ext4 -L BELELEU_DATA disk.img
+DISK=disk.img ./run-iso.sh
+```
+
+No VirtualBox: adicione um disco virtual novo e vazio, boote o beleleuOS, abra o Terminal
+como root e rode `mke2fs -L BELELEU_DATA /dev/sdb` (**confira o nome com `cat /proc/partitions`;
+isso apaga o disco**). Reinicie. Em Ajustes/Sobre aparece "Persistencia: ligada".
+
+## Usar
+
+- **Barra superior**: menu `beleleuOS` (apps, busca, fixar na dock, energia), app ativo,
+  rede, notificacoes, relogio, energia.
+- **Dock** embaixo; area de trabalho mostra `~/Desktop` (selecionar, arrastar, abrir,
+  menu do botao direito).
+- **Apps**: Arquivos, Terminal, Bloco de notas, Calculadora, Imagens, Monitor do sistema,
+  Tarefas, Ajustes, Sobre este computador.
+- **Ajustes**: tema (Escuro/Claro/Hacker), cor de destaque, papel de parede, tamanho de
+  icones e dock, animacoes, **modo de desempenho**, resolucao e escala, layout de teclado,
+  login automatico. Tudo salvo em `/etc/beleleu/` (persiste se houver disco).
+- **Desempenho**:
+  - *Ultra Leve*: sem transparencia, sombras nem animacoes (sugerido para 512 MB / 1 CPU).
+  - *Equilibrado*: transparencia leve e animacoes curtas, sem sombras.
+  - *Bonito*: sombras nas janelas e todas as animacoes (2 nucleos e 2 GB ou mais).
+  O sistema sugere um modo pela RAM/CPU/video detectados; a escolha manual prevalece.
+  A tela so e redesenhada onde algo muda; parada, a interface nao gasta CPU.
+
+### Atalhos
+
+| Tecla | Acao |
+|---|---|
+| Super | menu de aplicativos |
+| Alt+Tab | alternar janelas |
+| Alt+F4 | fechar janela (o Bloco de notas pergunta se ha texto nao salvo) |
+| Ctrl+Alt+T / Super+E | Terminal / Arquivos |
+| Super+D | mostrar a area de trabalho |
+| Tab / Shift+Tab, setas, Enter | navegar e ativar controles sem mouse |
+| Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+N | Bloco de notas: salvar, salvar como, abrir, novo |
+| Setas, Home/End, + / - / 0 / 1 | Imagens: anterior/proxima, primeira/ultima, zoom, ajustar, 100% |
+| Ctrl+Alt+Backspace | sair da interface para o login em texto |
+
+## Recuperacao (nunca fica sem terminal)
+
+- `tty2` e a serial `ttyS0` sempre tem login em texto. Enquanto a GUI roda ela desliga o
+  teclado do console (para a senha nao vazar para o tty), entao Ctrl+Alt+F2 so funciona
+  depois de sair dela com Ctrl+Alt+Backspace.
+- GRUB: "terminal de recuperacao" boota com `beleleu.gui=0` (sem interface).
+- `/usr/bin/beleleu-session` (tty1) le o codigo de saida da GUI:
+  `0` usuario saiu (nao reabre neste boot), `2` sem placa DRM, `3` nenhum quadro em 5 s,
+  `10` reiniciar a GUI (troca de resolucao; reabre sozinha, no maximo 5 vezes).
+  Depois de 3 falhas o tty1 vira login em texto.
+- Resolucao que a placa nao aceita: a GUI volta para a automatica sozinha.
+  Forcar pelo terminal: `BELELEU_MODE=1024x768 beleleuOS_GUI`.
+
+## Problemas
+
+| Sintoma | Onde olhar |
+|---|---|
+| Caiu no login em texto | `cat /var/log/beleleu-gui.log` (ultimas linhas tem o motivo e o codigo) |
+| Qual placa/entrada foi vista | `beleleuOS_GUI --info` (lista placas DRM, conectores, modos e dispositivos de entrada) |
+| "nenhuma placa DRM utilizavel" | `ls /dev/dri`; no VirtualBox use VMSVGA; em PC real confira se o GRUB deixou modo grafico |
+| Mouse nao mexe | `--info` mostra as entradas; forcar: `BELELEU_INPUT=/dev/input/eventN` |
+| Placa errada | `BELELEU_DRM=/dev/dri/card1 beleleuOS_GUI` |
+| Log pela serial | todas as mensagens `[gui ...]` tambem vao para `ttyS0` |
 
 ## Arquivos
 
 | Arquivo | Funcao |
 |---|---|
-| `gui/main.c` | sessao grafica: diagnostico DRM/entrada, tela de teste, carrega a interface, contadores de frames |
-| `gui/desktop/` | area de trabalho do beleleuOS (barra, menu, dock, janelas, temas) |
-| `gui/cursor.c` | cursor: seta, mao sobre clicavel, mao clicando; estado hover |
-| `gui/lv_conf.h` | 32 bits, malloc da libc, logs, DRM + evdev, fontes Montserrat |
-| `gui/CMakeLists.txt` | compila LVGL (`../lvgl`) + `gui/desktop` (ou um export SquareLine em `gui/squareline/`, se existir) |
-| `rootfs/usr/bin/beleleu-session` | tty1: tenta a GUI, cai no login em texto se falhar |
-| `rootfs/etc/inittab` | tty1 = GUI, tty2 e ttyS0 = login de recuperacao |
-| `build.sh` | + LVGL 9.2.2, patch, GUI, libs, configs de kernel (evdev, USB HID, EFI) |
-| `make-iso.sh` / `run-iso.sh` / `test-iso.sh` | gera, roda e testa a ISO |
+| `gui/main.c` | abre o DRM (escolha de placa e de resolucao), laco principal com `poll()`, codigos de saida |
+| `gui/desktop/` | shell (barra, dock, menu, area de trabalho), janelas (`wm.c`), login, temas (`ui.c`), apps (`app_*.c`), entrada evdev (`input.c`) |
+| `gui/fonts/` | fontes Inter, Cascadia Mono e icones Font Awesome geradas por `tools/gen-fonts.sh` (com acentos) |
+| `gui/cursor.c` | cursor do mouse |
+| `gui/lv_conf.h` | LVGL: 32 bits, fontes proprias, PNG/JPG/BMP, so os widgets usados |
+| `build.sh` | kernel + BusyBox + LVGL (com 2 patches no driver DRM) + GUI + rootfs + initramfs |
+| `make-iso.sh`, `run-iso.sh`, `test-iso.sh` | gera, roda e testa a ISO |
+| `rootfs/etc/init.d/rcS` | monta /proc, /sys, /dev, /dev/pts, persistencia e pastas do usuario |
+| `rootfs/usr/bin/beleleu-session` | tty1: roda a GUI e cai no login em texto se ela falhar |
 
-## Atualizar a copia da VM Ubuntu
+## Historico: por que a tela ficava preta (versao antiga)
 
-```sh
-cd ~/Downloads/beleleuOS
-git restore gui           # desfaz a exclusao local da pasta gui/
-git pull                  # traz a versao nova (desktop/, cursor.c ...)
-```
-
-Se `git pull` reclamar de arquivos locais, `git status` mostra quais; mova-os para fora
-antes (nao apague sem olhar).
-
-Se o seu `lvgl/` local nao for a 9.2.2 limpa, apague-o: o `build.sh` baixa a tag `v9.2.2`.
-
-## Compilar, testar e gerar a ISO
-
-```sh
-sudo apt install -y build-essential bc bison flex libssl-dev libelf-dev cpio gzip wget \
-  xz-utils perl git cmake pkg-config libdrm-dev qemu-system-x86 \
-  grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools ovmf python3
-./build.sh                  # primeira vez (kernel ~ demora)
-SKIP_KERNEL=1 ./build.sh    # depois: so rootfs + GUI
-./run-qemu.sh               # janela do QEMU (kernel direto)
-./make-iso.sh               # out/beleleuOS.iso
-./test-iso.sh               # boot automatico BIOS+UEFI, logs e screenshots em out/test/
-./run-iso.sh                # ISO na janela (./run-iso.sh uefi para UEFI)
-```
-
-## Uso
-
-- A GUI abre sozinha no tty1. Splash de 3 s (retangulo vermelho), depois a area de trabalho.
-- **beleleuOS** (canto superior esquerdo) abre o menu, como o botao Iniciar: aplicativos,
-  "Fixar"/"Na dock" para escolher o que fica na dock, tema e Sair/Reiniciar/Desligar.
-- Dock embaixo: clique abre o app; o traco embaixo do icone indica janela aberta.
-- Janelas: arraste pela barra de titulo, clique em qualquer parte traz para frente.
-- Temas: Escuro, Claro, Hacker. Tema e dock ficam em `/etc/beleleu/tema` e
-  `/etc/beleleu/dock` (persistem se houver disco).
-- Leve: sem desfoque nem animacao; o fundo e calculado uma vez por tema e depois so copiado;
-  janelas solidas (o LVGL pula o que fica coberto). Texto sem acentos porque as fontes
-  embutidas do LVGL so tem ASCII.
-- **Ctrl+Alt+Backspace**: sai da GUI e mostra o login em texto (nao reabre neste boot).
-- Se a GUI falhar 3 vezes ou nao houver DRM, o tty1 vira login em texto.
-- Login de recuperacao tambem no terminal do QEMU (`-serial stdio`, ttyS0).
-- GRUB: entrada "terminal de recuperacao" boota com `beleleu.gui=0`.
-- Log da GUI: `/var/log/beleleu-gui.log`. Diagnostico manual: `beleleuOS_GUI --info`
-  e `beleleuOS_GUI --test`.
-- Mouse: escolhido pelas capacidades (tablet absoluto > mouse relativo), nao pelo numero
-  do `eventN`. Forcar: `BELELEU_INPUT=/dev/input/eventN`.
-
-## Limitacoes da ISO live
-
-- O sistema roda do initramfs (RAM). Persistencia de `/home` e `/etc` so existe se houver
-  um disco ext4 em `/dev/vda` (`DISK=disk.img ./run-iso.sh`), como antes.
-- Ainda nao ha instalador.
+1. `lv_linux_drm_set_file()` nao abria a placa, entao nenhum buffer DRM existia
+   (o "800x480" era so o tamanho padrao do display).
+2. `LV_COLOR_DEPTH 16` pedia plano RGB565; o virtio-gpu so tem XRGB8888.
+3. Bug do LVGL 9.2.2: se `drmModeAtomicCommit` falha, `drm_dev->req` fica apontando para
+   memoria liberada e `drm_flush_wait()` espera para sempre. O `build.sh` corrige
+   (`beleleuOS-patch`). Um segundo patch (`beleleu_pick_mode`) permite escolher a resolucao.

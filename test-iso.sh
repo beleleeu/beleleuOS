@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Teste automatico da ISO numa VM QEMU limpa e sem janela:
 #  1. boota pela ISO (BIOS; e UEFI se o OVMF existir)
-#  2. espera no log serial: DRM ok, primeiro flush, SquareLine carregado,
+#  2. espera no log serial: DRM ok, primeiro quadro, interface carregada,
 #     login de recuperacao no ttyS0
 #  3. tira screenshots da tela virtual e verifica que NAO esta preta
 # Resultado em out/test/ (logs + PNG/PPM). Codigo de saida 0 = passou.
@@ -73,20 +73,20 @@ run_case() { # $1 = nome, resto = args de firmware
   local qpid=$!
   local tmo=90; [[ ${#KVM[@]} -eq 0 ]] && tmo=300
 
-  DESC="kernel bootou, init/inittab iniciaram a GUI"; check wait_for "$log" "\[1/7\] beleleuOS_GUI iniciando" "$tmo"
-  DESC="DRM utilizavel (virtio-gpu)";           check wait_for "$log" "DRM /dev/dri/card[0-9]: UTILIZAVEL" 60
-  DESC="resolucao 1920x1080";                   check grep -q "resolucao 1920x1080" "$log"
-  DESC="primeiro flush concluido (pixels no DRM)"; check wait_for "$log" "primeiro flush concluido" 30
-  DESC="mouse/tablet detectado";                check grep -qE "\[5/7\] mouse" "$log"
+  DESC="kernel bootou, init/inittab iniciaram a GUI"; check wait_for "$log" "beleleuOS_GUI iniciando" "$tmo"
+  DESC="DRM utilizavel (virtio-gpu)";           check wait_for "$log" "DRM /dev/dri/card[0-9]: dumb=.*-> UTILIZAVEL" 60
+  DESC="resolucao 1920x1080";                   check grep -q "tela 1920x1080" "$log"
+  DESC="primeiro quadro enviado ao DRM"; check wait_for "$log" "primeiro quadro enviado ao DRM" 30
+  DESC="mouse/tablet detectado";                check grep -qE "entrada .*\[(mouse|tablet)\]" "$log"
   monitor "$mon" "screendump $T/$name-splash.ppm"
   if [[ -f "$T/$name-splash.ppm" ]]; then
     read -r nonblack red res < <(analyze "$T/$name-splash.ppm")
     echo "       splash: $res, nao-preto ${nonblack}%, vermelho ${red}%"
-    DESC="tela de teste visivel (retangulo vermelho)"; check awk "BEGIN{exit !($red > 3)}"
+    DESC="primeira tela nao esta preta"; check awk "BEGIN{exit !($nonblack > 20)}"
   else
     DESC="screendump do splash"; check false
   fi
-  DESC="interface carregada (area de trabalho ou SquareLine)"; check wait_for "$log" "\[7/7\] Interface carregada" 30
+  DESC="interface carregada (tela de login)"; check wait_for "$log" "interface carregada" 30
   sleep 2
   monitor "$mon" "screendump $T/$name-ui.ppm"
   if [[ -f "$T/$name-ui.ppm" ]]; then

@@ -34,7 +34,10 @@ set default=0
 insmod all_video
 insmod gzio
 
+# gfxpayload: o kernel herda um framebuffer do firmware; e dele que o
+# simpledrm cria /dev/dri/card0 em PCs sem driver de video proprio.
 menuentry "beleleuOS" {
+  set gfxpayload=1024x768x32,1024x768,auto
   linux /boot/bzImage rdinit=/init console=ttyS0,115200 console=tty0 loglevel=3
   initrd /boot/initramfs.cpio.gz
 }

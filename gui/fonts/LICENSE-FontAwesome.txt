@@ -1,0 +1,2 @@
+Font Awesome Free 5 (icones), distribuido com o LVGL.
+Fontes: SIL OFL 1.1 - https://fontawesome.com/license/free

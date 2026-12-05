@@ -1,0 +1,1553 @@
+/*
+ * shell.c - area de trabalho do beleleuOS
+ *
+ *  barra superior: botao beleleuOS (menu), app ativo, rede, bateria (se houver),
+ *                  notificacoes, data/hora (calendario), energia
+ *  menu:           busca, aplicativos, fixar na dock, ajustes, energia
+ *  dock:           apps fixados + abertos, indicador de janela, dica com o nome,
+ *                  clique direito, tamanho configuravel, ocultar automaticamente
+ *  area de trabalho: icones de ~/Desktop, selecao (clique, Ctrl, retangulo),
+ *                  arrastar, abrir com clique duplo, menu de contexto
+ */
+#include "ui.h"
+#include "src/misc/lv_area_private.h"
+#include "fileops.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <dirent.h>
+#include <unistd.h>
+#endif
+
+lv_obj_t * ui_menu_row(lv_obj_t * parent, const char * icon, const char * text, lv_event_cb_t cb, void * user);
+void ui_popover_fit(void);
+void ui_toasts_reset(void);
+int ui_notif_count(void);
+void ui_notif_get(int i, const char ** icon, const char ** title, const char ** text, const char ** when);
+void ui_notif_clear(void);
+bool ui_dialog_open(void);
+void ui_dialog_cancel(void);
+bool ui_double_click(lv_obj_t * obj);
+int input_mods(void);
+void wm_pointer_down(lv_obj_t * target);
+
+/* ---------------------------------------------------------------- estado */
+
+static void anim_dock_ty(void * o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
+
+static struct {
+    lv_obj_t * bar, * start, * app_lbl, * clock, * net_btn, * net_ic, * bat_btn, * bat_lbl, * bell_btn, * bell_lbl;
+    lv_obj_t * dock, * dock_tip;
+    lv_obj_t * dock_items[MAX_APPS * 2];
+    int dock_app[MAX_APPS * 2];
+    int n_dock;
+    bool dock_hidden;
+    lv_obj_t * menu_list, * menu_search;
+    lv_group_t * desk_group;
+    lv_timer_t * t_clock, * t_status, * t_desk;
+    char clock_txt[48];
+    char net_state[16];
+    /* area de trabalho */
+    char desk_dir[FS_PATH];
+    time_t desk_mtime;
+    lv_obj_t * rubber;
+    lv_point_t rub_start;
+    bool rubbering;
+    lv_image_dsc_t * wall_dsc;
+} SH;
+
+typedef struct {
+    char name[256];
+    lv_obj_t * obj;
+    bool selected;
+    bool moved;
+} dicon_t;
+
+static dicon_t * g_icons;
+static int g_n_icons;
+
+static void build_dock(void);
+static void desk_refresh(bool force);
+static void update_status(lv_timer_t * t);
+
+int32_t shell_top_h(void) { return S(30); }
+
+static int32_t dock_item_size(void)
+{
+    static const int sz[] = { 40, 48, 58 };
+    return S(sz[U.p.dock_size]);
+}
+
+static int32_t dock_h(void) { return dock_item_size() + S(12); }
+
+int32_t shell_bottom_reserved(void)
+{
+    return U.p.dock_autohide ? 0 : dock_h() + S(14);
+}
+
+/* ------------------------------------------------------------ teclado */
+
+void shell_set_keyboard_desktop(void)
+{
+    if(!U.keypad) return;
+    lv_indev_set_group(U.keypad, SH.desk_group);
+}
+
+void wm_keyboard_restore(void)
+{
+    ui_win_t * w = wm_active();
+    if(!U.keypad) return;
+    if(w && !w->minimized) {
+        lv_indev_set_group(U.keypad, w->group);
+        if(w->key_target) lv_group_focus_obj(w->key_target);
+    }
+    else shell_set_keyboard_desktop();
+    ui_set_group(w ? w->group : NULL);
+}
+
+/* ------------------------------------------------------ papel de parede */
+
+static int ch(uint32_t c, int sh) { return (int)((c >> sh) & 255); }
+
+static lv_image_dsc_t * wall_gradient(int32_t w, int32_t h, const theme_t * t)
+{
+    uint32_t * px = malloc((size_t)w * h * 4);
+    if(!px) return NULL;
+    static const uint8_t BAYER[4][4] = { {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5} };
+    const float g1x = w * 0.10f, g1y = h * 1.10f, g1r = w * 0.75f, a1 = 0.85f;
+    const float g2x = w * 0.95f, g2y = h * -0.10f, g2r = w * 0.50f, a2 = 0.70f;
+    for(int32_t y = 0; y < h; y++) {
+        float fy = (float)y / (float)(h > 1 ? h - 1 : 1);
+        float br = ch(t->wall_a, 16) + (ch(t->wall_b, 16) - ch(t->wall_a, 16)) * fy;
+        float bg = ch(t->wall_a, 8) + (ch(t->wall_b, 8) - ch(t->wall_a, 8)) * fy;
+        float bb = ch(t->wall_a, 0) + (ch(t->wall_b, 0) - ch(t->wall_a, 0)) * fy;
+        float dy1 = (y - g1y) / g1r, dy2 = (y - g2y) / g2r;
+        dy1 *= dy1;
+        dy2 *= dy2;
+        uint32_t * line = px + (size_t)y * w;
+        for(int32_t x = 0; x < w; x++) {
+            float dx1 = (x - g1x) / g1r, dx2 = (x - g2x) / g2r;
+            float k1 = 1.0f - (dx1 * dx1 + dy1);
+            float k2 = 1.0f - (dx2 * dx2 + dy2);
+            k1 = k1 > 0 ? k1 * k1 * a1 : 0;
+            k2 = k2 > 0 ? k2 * k2 * a2 : 0;
+            float r = br + (ch(t->glow_a, 16) - br) * k1;
+            float g = bg + (ch(t->glow_a, 8) - bg) * k1;
+            float b = bb + (ch(t->glow_a, 0) - bb) * k1;
+            r += (ch(t->glow_b, 16) - r) * k2;
+            g += (ch(t->glow_b, 8) - g) * k2;
+            b += (ch(t->glow_b, 0) - b) * k2;
+            float dz = (BAYER[y & 3][x & 3] - 7.5f) / 16.0f;
+            int ri = (int)(r + dz + 0.5f), gi = (int)(g + dz + 0.5f), bi = (int)(b + dz + 0.5f);
+            ri = LV_CLAMP(0, ri, 255);
+            gi = LV_CLAMP(0, gi, 255);
+            bi = LV_CLAMP(0, bi, 255);
+            line[x] = 0xFF000000u | (uint32_t)ri << 16 | (uint32_t)gi << 8 | (uint32_t)bi;
+        }
+    }
+    return img_dsc_wrap(px, w, h, false);
+}
+
+static lv_image_dsc_t * wall_image(const char * path)
+{
+    char err[160];
+    int32_t iw, ih;
+    uint32_t * src = img_decode(path, &iw, &ih, err, sizeof err);
+    if(!src) {
+        ui_notify(IC_WARN, "Papel de parede", err);
+        return NULL;
+    }
+    /* cobrir a tela: escala pelo maior fator e corta o centro */
+    int64_t sw = U.w, sh = U.h;
+    int32_t cw, chh;
+    if((int64_t)iw * sh > (int64_t)ih * sw) { chh = ih; cw = (int32_t)((int64_t)ih * sw / sh); }
+    else { cw = iw; chh = (int32_t)((int64_t)iw * sh / sw); }
+    int32_t ox = (iw - cw) / 2, oy = (ih - chh) / 2;
+    uint32_t * crop = malloc((size_t)cw * chh * 4);
+    if(!crop) { free(src); return NULL; }
+    for(int32_t y = 0; y < chh; y++) memcpy(crop + (size_t)y * cw, src + (size_t)(y + oy) * iw + ox, (size_t)cw * 4);
+    free(src);
+    uint32_t * out = img_scale(crop, cw, chh, U.w, U.h);
+    free(crop);
+    if(!out) return NULL;
+    for(size_t i = 0; i < (size_t)U.w * U.h; i++) out[i] |= 0xFF000000u;
+    return img_dsc_wrap(out, U.w, U.h, false);
+}
+
+void shell_wall_changed(void)
+{
+    if(!SH.wall_dsc && !U.wall) return;
+    lv_image_dsc_t * old = SH.wall_dsc;
+    SH.wall_dsc = NULL;
+    if(U.p.wallpaper == WALL_IMAGE && U.p.wall_path[0]) SH.wall_dsc = wall_image(U.p.wall_path);
+    else if(U.p.wallpaper == WALL_GRADIENT) SH.wall_dsc = wall_gradient(U.w, U.h, T());
+    /* solido (ou falha): so a cor de fundo da tela, sem imagem na memoria */
+    if(SH.wall_dsc) {
+        lv_image_set_src(U.wall, SH.wall_dsc);
+        lv_obj_remove_flag(U.wall, LV_OBJ_FLAG_HIDDEN);
+    }
+    else {
+        lv_obj_add_flag(U.wall, LV_OBJ_FLAG_HIDDEN);
+        lv_image_set_src(U.wall, NULL);
+    }
+    img_dsc_free(old);
+    lv_obj_invalidate(U.scr);
+}
+
+/* --------------------------------------------------------------- relogio */
+
+static const char * DAYS[] = { "dom", "seg", "ter", "qua", "qui", "sex", "sáb" };
+static const char * MONTHS[] = { "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez" };
+static const char * MONTHS_FULL[] = { "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto",
+                                      "Setembro", "Outubro", "Novembro", "Dezembro" };
+
+static void clock_tick(lv_timer_t * t)
+{
+    LV_UNUSED(t);
+    time_t now = time(NULL);
+    struct tm * tm = localtime(&now);
+    if(!tm || !SH.clock) return;
+    char txt[48];
+    snprintf(txt, sizeof txt, "%s %d %s   %02d:%02d", DAYS[tm->tm_wday], tm->tm_mday, MONTHS[tm->tm_mon],
+             tm->tm_hour, tm->tm_min);
+    if(strcmp(txt, SH.clock_txt) != 0) {   /* so redesenha quando muda (1x por minuto) */
+        snprintf(SH.clock_txt, sizeof SH.clock_txt, "%s", txt);
+        lv_label_set_text(SH.clock, txt);
+    }
+}
+
+/* calendario simples do mes */
+static int g_cal_y, g_cal_m;
+static lv_obj_t * g_cal_box;
+
+static void cal_fill(void)
+{
+    lv_obj_clean(g_cal_box);
+    lv_obj_t * head = ui_row(g_cal_box, S(4));
+    void cal_nav_cb(lv_event_t * e);
+    ui_icon_btn(head, IC_CHEV_LEFT, cal_nav_cb, (void *)(intptr_t)-1);
+    char t[40];
+    snprintf(t, sizeof t, "%s de %d", MONTHS_FULL[g_cal_m], g_cal_y);
+    lv_obj_t * tl = ui_label(head, t, U.f_semi, TX_NORMAL);
+    lv_obj_set_flex_grow(tl, 1);
+    lv_obj_set_style_text_align(tl, LV_TEXT_ALIGN_CENTER, 0);
+    ui_icon_btn(head, IC_CHEV_RIGHT, cal_nav_cb, (void *)(intptr_t)1);
+
+    lv_obj_t * grid = ui_box(g_cal_box);
+    lv_obj_set_size(grid, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    int32_t cw = S(36);
+    static const char * WD[] = { "D", "S", "T", "Q", "Q", "S", "S" };
+    for(int i = 0; i < 7; i++) {
+        lv_obj_t * l = ui_label(grid, WD[i], U.f_small, TX_DIM);
+        lv_obj_set_size(l, cw, S(22));
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    struct tm first = { 0 };
+    first.tm_year = g_cal_y - 1900;
+    first.tm_mon = g_cal_m;
+    first.tm_mday = 1;
+    first.tm_hour = 12;
+    mktime(&first);
+    static const int DIM[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    int days = DIM[g_cal_m];
+    if(g_cal_m == 1 && ((g_cal_y % 4 == 0 && g_cal_y % 100 != 0) || g_cal_y % 400 == 0)) days = 29;
+    time_t now = time(NULL);
+    struct tm * tn = localtime(&now);
+    for(int i = 0; i < first.tm_wday; i++) {
+        lv_obj_t * sp = ui_box(grid);
+        lv_obj_set_size(sp, cw, S(28));
+    }
+    for(int d = 1; d <= days; d++) {
+        lv_obj_t * c = ui_box(grid);
+        lv_obj_set_size(c, cw, S(28));
+        char b[4];
+        snprintf(b, sizeof b, "%d", d);
+        lv_obj_t * l = ui_label(c, b, U.f_small, TX_NORMAL);
+        lv_obj_center(l);
+        if(tn && tn->tm_year + 1900 == g_cal_y && tn->tm_mon == g_cal_m && tn->tm_mday == d) {
+            lv_obj_set_style_radius(c, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(c, C(ui_accent()), 0);
+            lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+            lv_obj_set_style_text_color(l, C(ui_on_accent()), 0);
+        }
+    }
+    ui_popover_fit();
+}
+
+void cal_nav_cb(lv_event_t * e)
+{
+    int d = (int)(intptr_t)lv_event_get_user_data(e);
+    g_cal_m += d;
+    if(g_cal_m < 0) { g_cal_m = 11; g_cal_y--; }
+    if(g_cal_m > 11) { g_cal_m = 0; g_cal_y++; }
+    cal_fill();
+}
+
+static void clock_click_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    time_t now = time(NULL);
+    struct tm * tm = localtime(&now);
+    lv_obj_t * p = ui_popover(U.w - S(280) - S(8), shell_top_h() + S(4), S(280));
+    char t[80];
+    if(tm) {
+        static const char * DF[] = { "Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira",
+                                     "Sexta-feira", "Sábado" };
+        snprintf(t, sizeof t, "%s, %d de %s de %d", DF[tm->tm_wday], tm->tm_mday, MONTHS_FULL[tm->tm_mon],
+                 tm->tm_year + 1900);
+        lv_obj_t * l = ui_label(p, t, U.f_semi, TX_NORMAL);
+        lv_obj_set_style_pad_all(l, S(6), 0);
+        g_cal_y = tm->tm_year + 1900;
+        g_cal_m = tm->tm_mon;
+    }
+    else {
+        g_cal_y = 2026;
+        g_cal_m = 0;
+    }
+    g_cal_box = ui_col(p, S(4));
+    lv_obj_set_style_pad_all(g_cal_box, S(4), 0);
+    cal_fill();
+}
+
+/* ------------------------------------------------------- rede e bateria */
+
+typedef struct { char name[32]; char state[16]; char ip[48]; char mac[24]; bool wireless; } net_if_t;
+
+static int net_list(net_if_t * out, int max)
+{
+    int n = 0;
+#ifndef _WIN32
+    DIR * d = opendir("/sys/class/net");
+    if(!d) return 0;
+    struct dirent * e;
+    while((e = readdir(d)) && n < max) {
+        if(e->d_name[0] == '.' || !strcmp(e->d_name, "lo")) continue;
+        net_if_t * it = &out[n++];
+        memset(it, 0, sizeof *it);
+        snprintf(it->name, sizeof it->name, "%s", e->d_name);
+        char p[300];
+        snprintf(p, sizeof p, "/sys/class/net/%s/operstate", e->d_name);
+        read_line(p, it->state, sizeof it->state, "?");
+        snprintf(p, sizeof p, "/sys/class/net/%s/address", e->d_name);
+        read_line(p, it->mac, sizeof it->mac, "");
+        snprintf(p, sizeof p, "/sys/class/net/%s/wireless", e->d_name);
+        it->wireless = fs_is_dir(p);
+    }
+    closedir(d);
+    struct ifaddrs * ifa = NULL;
+    if(getifaddrs(&ifa) == 0) {
+        for(struct ifaddrs * a = ifa; a; a = a->ifa_next) {
+            if(!a->ifa_addr || a->ifa_addr->sa_family != AF_INET) continue;
+            for(int i = 0; i < n; i++)
+                if(!strcmp(out[i].name, a->ifa_name) && !out[i].ip[0])
+                    inet_ntop(AF_INET, &((struct sockaddr_in *)a->ifa_addr)->sin_addr, out[i].ip, sizeof out[i].ip);
+        }
+        freeifaddrs(ifa);
+    }
+#else
+    LV_UNUSED(out);
+    LV_UNUSED(max);
+#endif
+    return n;
+}
+
+static void dhcp_cb(lv_event_t * e)
+{
+    const char * ifn = lv_event_get_user_data(e);
+    char * argv[] = { "udhcpc", "-i", (char *)ifn, "-n", "-q", "-t", "4", NULL };
+    ui_popover_close();
+    ui_notify(IC_WIRED, "Rede", "Pedindo endereço ao roteador (DHCP)...");
+    run_argv(argv, false);
+}
+
+static void net_click_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    static net_if_t ifs[8];
+    int n = net_list(ifs, 8);
+    lv_obj_t * p = ui_popover(U.w - S(300) - S(8), shell_top_h() + S(4), S(300));
+    lv_obj_t * h = ui_label(p, "Rede", U.f_semi, TX_NORMAL);
+    lv_obj_set_style_pad_all(h, S(6), 0);
+    if(n == 0) ui_text(p, "Nenhuma placa de rede encontrada.", true);
+    for(int i = 0; i < n; i++) {
+        lv_obj_t * box = ui_col(p, S(2));
+        lv_obj_set_style_pad_all(box, S(6), 0);
+        bool up = !strcmp(ifs[i].state, "up");
+        lv_obj_t * r = ui_row(box, S(8));
+        ui_label(r, ifs[i].wireless ? IC_WIFI : IC_WIRED, NULL, up ? TX_ACCENT : TX_DIM);
+        ui_label(r, ifs[i].name, U.f_semi, TX_NORMAL);
+        ui_label(r, up ? (ifs[i].ip[0] ? "conectada" : "sem endereço") : "desconectada", U.f_small, TX_DIM);
+        char t[96];
+        snprintf(t, sizeof t, "IP: %s", ifs[i].ip[0] ? ifs[i].ip : "-");
+        ui_label(box, t, U.f_small, TX_DIM);
+        snprintf(t, sizeof t, "MAC: %s", ifs[i].mac);
+        ui_label(box, t, U.f_small, TX_DIM);
+        if(ifs[i].wireless) ui_label(box, "Wi-Fi ainda não tem configuração pela interface.", U.f_small, TX_DIM);
+        ui_menu_row(p, IC_SYNC, "Renovar endereço (DHCP)", dhcp_cb, ifs[i].name);
+    }
+    ui_popover_fit();
+}
+
+static bool battery_read(int * pct, char * status, size_t n)
+{
+#ifndef _WIN32
+    DIR * d = opendir("/sys/class/power_supply");
+    if(!d) return false;
+    struct dirent * e;
+    bool found = false;
+    while((e = readdir(d))) {
+        char p[300], type[32];
+        snprintf(p, sizeof p, "/sys/class/power_supply/%s/type", e->d_name);
+        read_line(p, type, sizeof type, "");
+        if(strcmp(type, "Battery")) continue;
+        snprintf(p, sizeof p, "/sys/class/power_supply/%s/capacity", e->d_name);
+        *pct = (int)read_long(p, -1);
+        snprintf(p, sizeof p, "/sys/class/power_supply/%s/status", e->d_name);
+        read_line(p, status, n, "");
+        found = *pct >= 0;
+        break;
+    }
+    closedir(d);
+    return found;
+#else
+    LV_UNUSED(pct);
+    LV_UNUSED(status);
+    LV_UNUSED(n);
+    return false;
+#endif
+}
+
+static void bat_click_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    int pct = 0;
+    char st[32];
+    if(!battery_read(&pct, st, sizeof st)) return;
+    lv_obj_t * p = ui_popover(U.w - S(240) - S(8), shell_top_h() + S(4), S(240));
+    char t[80];
+    snprintf(t, sizeof t, "Bateria: %d%%", pct);
+    lv_obj_t * l = ui_label(p, t, U.f_semi, TX_NORMAL);
+    lv_obj_set_style_pad_all(l, S(6), 0);
+    const char * s = !strcmp(st, "Charging") ? "Carregando" : !strcmp(st, "Full") ? "Carregada" :
+                     !strcmp(st, "Discharging") ? "Usando a bateria" : st;
+    lv_obj_t * l2 = ui_label(p, s, U.f_small, TX_DIM);
+    lv_obj_set_style_pad_hor(l2, S(6), 0);
+    ui_popover_fit();
+}
+
+static void update_status(lv_timer_t * t)
+{
+    LV_UNUSED(t);
+    /* rede: icone acende se alguma placa estiver "up" com IP */
+    static net_if_t ifs[8];
+    int n = net_list(ifs, 8);
+    const char * st = "off";
+    bool wifi = false;
+    for(int i = 0; i < n; i++) {
+        if(!strcmp(ifs[i].state, "up")) {
+            st = ifs[i].ip[0] ? "on" : "noip";
+            wifi = ifs[i].wireless;
+            if(ifs[i].ip[0]) break;
+        }
+    }
+    if(SH.net_ic && strcmp(st, SH.net_state)) {
+        bool was_off = SH.net_state[0] && strcmp(SH.net_state, "on");
+        snprintf(SH.net_state, sizeof SH.net_state, "%s", st);
+        lv_label_set_text(SH.net_ic, wifi ? IC_WIFI : IC_WIRED);
+        if(!strcmp(st, "on")) lv_obj_remove_style(SH.net_ic, ui_st_dim(), 0);
+        else lv_obj_add_style(SH.net_ic, ui_st_dim(), 0);
+        if(was_off && !strcmp(st, "on")) ui_notify(IC_WIRED, "Rede conectada", NULL);
+    }
+    /* bateria: so aparece se existir */
+    int pct = 0;
+    char bs[32];
+    if(SH.bat_btn) {
+        if(battery_read(&pct, bs, sizeof bs)) {
+            char txt[48];
+            const char * ic = !strcmp(bs, "Charging") ? IC_BOLT : pct > 70 ? IC_BAT_FULL : pct > 35 ? IC_BAT_HALF :
+                              pct > 10 ? IC_BAT_LOW : IC_BAT_EMPTY;
+            snprintf(txt, sizeof txt, "%s %d%%", ic, pct);
+            if(strcmp(lv_label_get_text(SH.bat_lbl), txt)) lv_label_set_text(SH.bat_lbl, txt);
+            lv_obj_remove_flag(SH.bat_btn, LV_OBJ_FLAG_HIDDEN);
+        }
+        else lv_obj_add_flag(SH.bat_btn, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+/* -------------------------------------------------------- notificacoes */
+
+void shell_notif_changed(void)
+{
+    if(!SH.bell_lbl) return;
+    int n = ui_notif_count();
+    char t[24];
+    if(n) snprintf(t, sizeof t, "%s %d", IC_BELL, n);
+    else snprintf(t, sizeof t, "%s", IC_BELL);
+    lv_label_set_text(SH.bell_lbl, t);
+    if(n) lv_obj_remove_style(SH.bell_lbl, ui_st_dim(), 0);
+    else lv_obj_add_style(SH.bell_lbl, ui_st_dim(), 0);
+}
+
+static void notif_clear_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    ui_notif_clear();
+    ui_popover_close();
+}
+
+static void bell_click_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    lv_obj_t * p = ui_popover(U.w - S(320) - S(8), shell_top_h() + S(4), S(320));
+    lv_obj_t * h = ui_row(p, S(6));
+    lv_obj_set_style_pad_all(h, S(6), 0);
+    lv_obj_t * tl = ui_label(h, "Notificações", U.f_semi, TX_NORMAL);
+    lv_obj_set_flex_grow(tl, 1);
+    int n = ui_notif_count();
+    if(n) ui_btn_text(h, NULL, "Limpar", false, notif_clear_cb, NULL);
+    lv_obj_t * list = ui_col(p, S(2));
+    lv_obj_set_height(list, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_height(list, S(360), 0);
+    lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);
+    ui_scroll_style(list);
+    if(!n) {
+        lv_obj_t * l = ui_label(list, "Nenhuma notificação.", U.f_small, TX_DIM);
+        lv_obj_set_style_pad_all(l, S(6), 0);
+    }
+    for(int i = 0; i < n; i++) {
+        const char * ic, * ti, * tx, * wh;
+        ui_notif_get(i, &ic, &ti, &tx, &wh);
+        lv_obj_t * r = ui_row(list, S(10));
+        lv_obj_set_style_pad_all(r, S(6), 0);
+        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        ui_label(r, ic, NULL, TX_ACCENT);
+        lv_obj_t * c = ui_col(r, S(1));
+        lv_obj_set_flex_grow(c, 1);
+        lv_obj_set_width(c, 1);
+        lv_obj_t * a = ui_row(c, S(6));
+        lv_obj_t * tt = ui_label(a, ti, U.f_semi, TX_NORMAL);
+        lv_obj_set_flex_grow(tt, 1);
+        ui_label(a, wh, U.f_small, TX_DIM);
+        if(tx[0]) {
+            lv_obj_t * x = ui_label(c, tx, U.f_small, TX_DIM);
+            lv_obj_set_width(x, lv_pct(100));
+            lv_label_set_long_mode(x, LV_LABEL_LONG_WRAP);
+        }
+    }
+    ui_popover_fit();
+}
+
+/* -------------------------------------------------------------- energia */
+
+static void act_exit_text(void * u) { LV_UNUSED(u); beleleu_request_exit(); }
+static void act_reboot(void * u) { LV_UNUSED(u); char * a[] = { "reboot", NULL }; sync(); run_argv(a, false); }
+static void act_poweroff(void * u) { LV_UNUSED(u); char * a[] = { "poweroff", NULL }; sync(); run_argv(a, false); }
+static void act_logout(void * u) { LV_UNUSED(u); shell_exit_session(); }
+static void ask_reboot(void * u) { LV_UNUSED(u); ui_confirm("Reiniciar o computador?", "Arquivos não salvos nos apps abertos serão perdidos.", "Reiniciar", act_reboot, NULL); }
+static void ask_poweroff(void * u) { LV_UNUSED(u); ui_confirm("Desligar o computador?", "Arquivos não salvos nos apps abertos serão perdidos.", "Desligar", act_poweroff, NULL); }
+
+static const menu_item_t POWER_MENU[] = {
+    { IC_SIGNOUT, "Encerrar sessão", act_logout, NULL, false },
+    { IC_TERMINAL, "Sair para o modo texto", act_exit_text, NULL, false },
+    { NULL, NULL, NULL, NULL, false },
+    { IC_REDO, "Reiniciar...", ask_reboot, NULL, false },
+    { IC_POWER, "Desligar...", ask_poweroff, NULL, true },
+};
+
+static void power_click_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    ui_context_menu(U.w - S(230), shell_top_h() + S(4), POWER_MENU, 5);
+}
+
+/* ----------------------------------------------------------------- menu */
+
+static void menu_open_cb(lv_event_t * e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    ui_popover_close();
+    ui_open_app(ui_apps[i].id, NULL);
+}
+
+static void menu_pin_cb(lv_event_t * e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    ui_toggle_pin(ui_apps[i].id);
+    lv_obj_t * b = lv_event_get_current_target(e);
+    bool on = ui_is_pinned(ui_apps[i].id);
+    ui_pill_set(b, on);
+    lv_label_set_text(lv_obj_get_child(b, 0), on ? "Na dock" : "Fixar");
+    build_dock();
+}
+
+static void menu_fill(const char * filter)
+{
+    lv_obj_clean(SH.menu_list);
+    ui_set_group(lv_indev_get_group(U.keypad));
+    int shown = 0;
+    for(int i = 0; i < ui_n_apps; i++) {
+        if(!ui_apps[i].in_menu) continue;
+        if(filter && *filter) {
+            /* busca sem diferenciar maiusculas (ASCII) */
+            const char * n = ui_apps[i].name;
+            bool hit = false;
+            size_t fl = strlen(filter);
+            for(const char * s = n; *s && !hit; s++) {
+                size_t k = 0;
+                while(k < fl && s[k] && ((s[k] | 32) == (filter[k] | 32))) k++;
+                hit = k == fl;
+            }
+            if(!hit) continue;
+        }
+        lv_obj_t * r = ui_button(SH.menu_list, S(8), menu_open_cb, (void *)(intptr_t)i);
+        lv_obj_set_size(r, lv_pct(100), S(38));
+        lv_obj_set_style_pad_hor(r, S(10), 0);
+        lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(r, S(12), 0);
+        lv_obj_t * ic = ui_label(r, ui_apps[i].icon, NULL, TX_ACCENT);
+        lv_obj_set_width(ic, S(20));
+        lv_obj_set_style_text_align(ic, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_t * nm = ui_label(r, ui_apps[i].name, NULL, TX_NORMAL);
+        lv_obj_set_flex_grow(nm, 1);
+        bool on = ui_is_pinned(ui_apps[i].id);
+        lv_obj_t * pill = ui_pill(r, on ? "Na dock" : "Fixar", on, menu_pin_cb, (void *)(intptr_t)i);
+        lv_group_remove_obj(pill);
+        shown++;
+    }
+    if(!shown) ui_label(SH.menu_list, "Nenhum aplicativo encontrado.", U.f_small, TX_DIM);
+}
+
+static void menu_search_cb(lv_event_t * e)
+{
+    lv_obj_t * ta = lv_event_get_target(e);
+    menu_fill(lv_textarea_get_text(ta));
+    lv_group_focus_obj(ta);
+}
+
+static void menu_search_ready_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    /* Enter abre o primeiro resultado */
+    lv_obj_t * first = lv_obj_get_child(SH.menu_list, 0);
+    if(first && lv_obj_has_flag(first, LV_OBJ_FLAG_CLICKABLE)) lv_obj_send_event(first, LV_EVENT_CLICKED, NULL);
+}
+
+static void menu_closed(void * u)
+{
+    LV_UNUSED(u);
+    SH.menu_list = SH.menu_search = NULL;
+    if(SH.start) lv_obj_remove_state(SH.start, LV_STATE_CHECKED);
+}
+
+void ui_popover_on_close(ui_void_cb_t cb);
+
+static void menu_settings_cb(lv_event_t * e) { LV_UNUSED(e); ui_popover_close(); ui_open_app("ajustes", NULL); }
+static void menu_power_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    ui_popover_close();
+    ui_context_menu(S(6), shell_top_h() + S(4), POWER_MENU, 5);
+}
+
+static void open_menu(void)
+{
+    lv_obj_t * p = ui_popover(S(6), shell_top_h() + S(4), S(340));
+    ui_popover_on_close(menu_closed);
+    lv_obj_set_style_pad_all(p, S(10), 0);
+
+    lv_obj_t * head = ui_row(p, S(8));
+    lv_obj_set_style_pad_all(head, S(4), 0);
+    lv_obj_t * t = ui_label(head, "beleleuOS", U.f_title, TX_NORMAL);
+    lv_obj_set_flex_grow(t, 1);
+    char who[64];
+    snprintf(who, sizeof who, "%s %s", IC_USER, U.user[0] ? U.user : "?");
+    ui_label(head, who, U.f_small, TX_DIM);
+
+    SH.menu_search = ui_textarea(p, true);
+    lv_obj_set_width(SH.menu_search, lv_pct(100));
+    lv_textarea_set_placeholder_text(SH.menu_search, "Buscar aplicativo");
+    lv_obj_add_event_cb(SH.menu_search, menu_search_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(SH.menu_search, menu_search_ready_cb, LV_EVENT_READY, NULL);
+
+    SH.menu_list = ui_col(p, S(2));
+    menu_fill(NULL);
+
+    ui_sep(p);
+    lv_obj_t * foot = ui_row(p, S(4));
+    ui_btn_text(foot, IC_SLIDERS, "Ajustes", false, menu_settings_cb, NULL);
+    ui_spacer(foot);
+    ui_btn_text(foot, IC_POWER, "Energia", false, menu_power_cb, NULL);
+
+    lv_group_focus_obj(SH.menu_search);
+    if(SH.start) lv_obj_add_state(SH.start, LV_STATE_CHECKED);
+    ui_popover_fit();
+}
+
+void shell_toggle_menu(void)
+{
+    if(SH.menu_list) ui_popover_close();
+    else open_menu();
+}
+
+static void start_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    shell_toggle_menu();
+}
+
+/* ----------------------------------------------------------------- dock */
+
+static void dock_click_cb(lv_event_t * e)
+{
+    int app = (int)(intptr_t)lv_event_get_user_data(e);
+    ui_win_t * w = wm_find_app(app);
+    if(!w) {
+        ui_open_app(ui_apps[app].id, NULL);
+        return;
+    }
+    /* clicar no app que ja esta na frente minimiza; senao traz/restaura */
+    if(w == wm_active() && !w->minimized) wm_minimize(w);
+    else wm_focus(w);
+}
+
+static int g_ctx_app;
+static void ctx_new_win(void * u) { LV_UNUSED(u); ui_open_app(ui_apps[g_ctx_app].id, "nova"); }
+static void ctx_close_all(void * u)
+{
+    LV_UNUSED(u);
+    ui_win_t * list[32];
+    int n = wm_list(list, 32);
+    for(int i = n - 1; i >= 0; i--)
+        if(list[i]->app == g_ctx_app) wm_request_close(list[i]);
+}
+static void ctx_pin(void * u) { LV_UNUSED(u); ui_toggle_pin(ui_apps[g_ctx_app].id); build_dock(); }
+
+static void dock_ctx_cb(lv_event_t * e)
+{
+    g_ctx_app = (int)(intptr_t)lv_event_get_user_data(e);
+    lv_point_t * pt = lv_event_get_param(e);
+    menu_item_t items[4];
+    int n = 0;
+    bool open = wm_count_app(g_ctx_app) > 0;
+    if(!open || ui_apps[g_ctx_app].multi) items[n++] = (menu_item_t){ IC_PLUS, open ? "Nova janela" : "Abrir", ctx_new_win, NULL, false };
+    items[n++] = (menu_item_t){ IC_DOTS, ui_is_pinned(ui_apps[g_ctx_app].id) ? "Remover da dock" : "Manter na dock", ctx_pin, NULL, false };
+    if(open) items[n++] = (menu_item_t){ IC_CLOSE, "Fechar", ctx_close_all, NULL, true };
+    ui_context_menu(pt->x, pt->y - S(40) * n - S(20), items, n);
+}
+
+static void dock_add(int app)
+{
+    if(SH.n_dock >= MAX_APPS * 2) return;
+    int32_t sz = dock_item_size();
+    lv_obj_t * b = ui_button(SH.dock, S(10), dock_click_cb, (void *)(intptr_t)app);
+    lv_group_remove_obj(b);
+    lv_obj_set_size(b, sz, sz);
+    lv_obj_add_event_cb(b, dock_ctx_cb, UI_EVENT_CONTEXT, (void *)(intptr_t)app);
+    lv_obj_t * ic = ui_label(b, ui_apps[app].icon, U.f_icon, TX_NORMAL);
+    lv_obj_align(ic, LV_ALIGN_CENTER, 0, -S(2));
+    int nwin = wm_count_app(app);
+    if(nwin) {
+        lv_obj_t * ind = ui_box(b);
+        ui_win_t * w = wm_find_app(app);
+        bool active = w && w == wm_active() && !w->minimized;
+        lv_obj_set_size(ind, active ? S(16) : S(6), S(4));
+        lv_obj_set_style_radius(ind, S(2), 0);
+        lv_obj_set_style_bg_color(ind, C(active ? ui_accent() : T()->dim), 0);
+        lv_obj_set_style_bg_opa(ind, LV_OPA_COVER, 0);
+        lv_obj_align(ind, LV_ALIGN_BOTTOM_MID, 0, -S(2));
+    }
+    SH.dock_items[SH.n_dock] = b;
+    SH.dock_app[SH.n_dock++] = app;
+}
+
+static void build_dock(void)
+{
+    if(!SH.dock) return;
+    lv_obj_clean(SH.dock);
+    SH.n_dock = 0;
+    lv_obj_set_height(SH.dock, dock_h());
+    int pinned = 0;
+    for(int i = 0; i < U.p.n_pins; i++) {
+        int a = ui_app_index(U.p.pins[i]);
+        if(a >= 0) { dock_add(a); pinned++; }
+    }
+    bool sep = false;
+    for(int a = 0; a < ui_n_apps; a++) {
+        if(ui_is_pinned(ui_apps[a].id) || !wm_count_app(a)) continue;
+        if(!sep && pinned) {
+            lv_obj_t * s = ui_box(SH.dock);
+            lv_obj_set_size(s, 1, dock_item_size() - S(16));
+            lv_obj_set_style_bg_color(s, C(T()->edge), 0);
+            lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0);
+            sep = true;
+        }
+        dock_add(a);
+    }
+    if(!SH.n_dock) ui_label(SH.dock, "Fixe aplicativos pelo menu beleleuOS", U.f_small, TX_DIM);
+}
+
+void shell_dock_refresh(void)
+{
+    build_dock();
+    if(SH.app_lbl) {
+        ui_win_t * w = wm_active();
+        lv_label_set_text(SH.app_lbl, w && !w->minimized ? ui_apps[w->app].name : "");
+    }
+}
+
+static void dock_set_hidden(bool hide)
+{
+    if(!SH.dock || hide == SH.dock_hidden) return;
+    SH.dock_hidden = hide;
+    int32_t off = hide ? dock_h() + S(16) : 0;
+    uint32_t ms = ui_anim_ms(140);
+    lv_anim_delete(SH.dock, NULL);
+    if(ms) {
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, SH.dock);
+        lv_anim_set_values(&a, lv_obj_get_style_translate_y(SH.dock, 0), off);
+        lv_anim_set_duration(&a, ms);
+        lv_anim_set_exec_cb(&a, anim_dock_ty);
+        lv_anim_start(&a);
+    }
+    else lv_obj_set_style_translate_y(SH.dock, off, 0);
+    if(SH.dock_tip) lv_obj_add_flag(SH.dock_tip, LV_OBJ_FLAG_HIDDEN);
+}
+
+void shell_pointer_moved(int32_t x, int32_t y)
+{
+    if(!SH.dock) return;
+    /* ocultar automaticamente: aparece com o ponteiro na borda de baixo */
+    if(U.p.dock_autohide) {
+        int32_t zone = SH.dock_hidden ? S(3) : dock_h() + S(24);
+        bool want_hide = y < U.h - zone && !ui_popover_open();
+        dock_set_hidden(want_hide);
+    }
+    else if(SH.dock_hidden) dock_set_hidden(false);
+
+    /* dica com o nome do app sobre o icone */
+    int hit = -1;
+    if(!SH.dock_hidden) {
+        for(int i = 0; i < SH.n_dock; i++) {
+            lv_area_t a;
+            lv_obj_get_coords(SH.dock_items[i], &a);
+            if(x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2) { hit = i; break; }
+        }
+    }
+    static int last = -2;
+    if(hit == last) return;
+    last = hit;
+    if(hit < 0 || ui_popover_open()) {
+        if(SH.dock_tip) lv_obj_add_flag(SH.dock_tip, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    if(!SH.dock_tip) {
+        SH.dock_tip = ui_box(U.overlay);
+        ui_glass(SH.dock_tip, S(6));
+        if(ui_glass_on()) lv_obj_set_style_bg_opa(SH.dock_tip, LV_OPA_90, 0);
+        lv_obj_set_style_pad_hor(SH.dock_tip, S(10), 0);
+        lv_obj_set_style_pad_ver(SH.dock_tip, S(5), 0);
+        lv_obj_set_size(SH.dock_tip, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        ui_label(SH.dock_tip, "", U.f_small, TX_NORMAL);
+    }
+    lv_label_set_text(lv_obj_get_child(SH.dock_tip, 0), ui_apps[SH.dock_app[hit]].name);
+    lv_obj_remove_flag(SH.dock_tip, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_update_layout(SH.dock_tip);
+    lv_area_t a;
+    lv_obj_get_coords(SH.dock_items[hit], &a);
+    int32_t tw = lv_obj_get_width(SH.dock_tip);
+    lv_obj_set_pos(SH.dock_tip, (a.x1 + a.x2) / 2 - tw / 2, a.y1 - lv_obj_get_height(SH.dock_tip) - S(10));
+}
+
+/* ------------------------------------------------- area de trabalho */
+
+static void desk_conf_path(char * out, size_t n)
+{
+    snprintf(out, n, "%s/.config/beleleu-desktop", U.home);
+}
+
+typedef struct { char name[256]; int32_t x, y; } dpos_t;
+
+static int pos_load(dpos_t ** out)
+{
+    char p[FS_PATH];
+    desk_conf_path(p, sizeof p);
+    *out = NULL;
+    FILE * f = fopen(p, "r");
+    if(!f) return 0;
+    int n = 0, cap = 0;
+    char line[400];
+    while(fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char * tab1 = strchr(line, '\t');
+        if(!tab1) continue;
+        char * tab2 = strchr(tab1 + 1, '\t');
+        if(!tab2) continue;
+        if(n == cap) {
+            cap = cap ? cap * 2 : 32;
+            dpos_t * nv = realloc(*out, sizeof(dpos_t) * cap);
+            if(!nv) break;
+            *out = nv;
+        }
+        *tab2 = 0;
+        snprintf((*out)[n].name, sizeof(*out)[n].name, "%s", tab2 + 1);
+        (*out)[n].x = atoi(line);
+        (*out)[n].y = atoi(tab1 + 1);
+        n++;
+    }
+    fclose(f);
+    return n;
+}
+
+static void pos_save(void)
+{
+    char p[FS_PATH], dir[FS_PATH];
+    snprintf(dir, sizeof dir, "%s/.config", U.home);
+#ifdef _WIN32
+    mkdir(dir);
+#else
+    mkdir(dir, 0755);
+#endif
+    desk_conf_path(p, sizeof p);
+    FILE * f = fopen(p, "w");
+    if(!f) return;
+    for(int i = 0; i < g_n_icons; i++)
+        fprintf(f, "%d\t%d\t%s\n", (int)lv_obj_get_x(g_icons[i].obj), (int)lv_obj_get_y(g_icons[i].obj),
+                g_icons[i].name);
+    fclose(f);
+#ifndef _WIN32
+    if(U.uid > 0 && chown(p, (uid_t)U.uid, (gid_t)U.gid) != 0) LV_LOG_WARN("chown");
+#endif
+}
+
+static int32_t cell_w(void) { return S(U.p.icon_size == 0 ? 84 : U.p.icon_size == 1 ? 96 : 112); }
+static int32_t cell_h(void) { return S(U.p.icon_size == 0 ? 82 : U.p.icon_size == 1 ? 94 : 112); }
+
+static void grid_pos(int idx, int32_t * x, int32_t * y)
+{
+    int32_t top = shell_top_h() + S(10);
+    int32_t rows = (U.h - top - S(20) - (U.p.dock_autohide ? 0 : dock_h() + S(14))) / cell_h();
+    if(rows < 1) rows = 1;
+    *x = S(10) + (idx / rows) * cell_w();
+    *y = top + (idx % rows) * cell_h();
+}
+
+static void icon_select(dicon_t * d, bool sel)
+{
+    d->selected = sel;
+    lv_obj_t * lbl = lv_obj_get_child(d->obj, 1);
+    if(sel) {
+        lv_obj_add_style(d->obj, ui_st_sel(), 0);
+        lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
+    }
+    else {
+        lv_obj_remove_style(d->obj, ui_st_sel(), 0);
+        lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
+    }
+}
+
+static void select_none(void)
+{
+    for(int i = 0; i < g_n_icons; i++) if(g_icons[i].selected) icon_select(&g_icons[i], false);
+}
+
+static dicon_t * icon_of(lv_obj_t * o)
+{
+    for(int i = 0; i < g_n_icons; i++) if(g_icons[i].obj == o) return &g_icons[i];
+    return NULL;
+}
+
+static void icon_path(const dicon_t * d, char * out, size_t n) { fs_join(out, n, SH.desk_dir, d->name); }
+
+static void icon_press_cb(lv_event_t * e)
+{
+    dicon_t * d = icon_of(lv_event_get_current_target(e));
+    if(!d) return;
+    d->moved = false;
+    if(input_mods() & MOD_CTRL) icon_select(d, !d->selected);
+    else if(!d->selected) {
+        select_none();
+        icon_select(d, true);
+    }
+    lv_group_focus_obj(d->obj);
+}
+
+static void icon_drag_cb(lv_event_t * e)
+{
+    dicon_t * d = icon_of(lv_event_get_current_target(e));
+    lv_indev_t * in = lv_indev_active();
+    if(!d || !in) return;
+    lv_point_t v;
+    lv_indev_get_vect(in, &v);
+    if(!v.x && !v.y) return;
+    d->moved = true;
+    for(int i = 0; i < g_n_icons; i++)
+        if(g_icons[i].selected) {
+            lv_obj_t * o = g_icons[i].obj;
+            int32_t x = LV_CLAMP(0, lv_obj_get_x(o) + v.x, U.w - cell_w());
+            int32_t y = LV_CLAMP(shell_top_h(), lv_obj_get_y(o) + v.y, U.h - cell_h());
+            lv_obj_set_pos(o, x, y);
+        }
+}
+
+static void icon_release_cb(lv_event_t * e)
+{
+    dicon_t * d = icon_of(lv_event_get_current_target(e));
+    if(d && d->moved) {
+        /* encaixa na grade */
+        for(int i = 0; i < g_n_icons; i++)
+            if(g_icons[i].selected) {
+                lv_obj_t * o = g_icons[i].obj;
+                int32_t gx = ((lv_obj_get_x(o) - S(10) + cell_w() / 2) / cell_w()) * cell_w() + S(10);
+                int32_t top = shell_top_h() + S(10);
+                int32_t gy = ((lv_obj_get_y(o) - top + cell_h() / 2) / cell_h()) * cell_h() + top;
+                lv_obj_set_pos(o, LV_MAX(S(10), gx), LV_MAX(top, gy));
+            }
+        pos_save();
+    }
+}
+
+static void icon_click_cb(lv_event_t * e)
+{
+    dicon_t * d = icon_of(lv_event_get_current_target(e));
+    if(!d || d->moved) return;
+    if(ui_double_click(d->obj)) {
+        char p[FS_PATH];
+        icon_path(d, p, sizeof p);
+        open_path(p);
+    }
+}
+
+/* acoes */
+static void desk_open_sel(void * u)
+{
+    LV_UNUSED(u);
+    for(int i = 0; i < g_n_icons; i++)
+        if(g_icons[i].selected) {
+            char p[FS_PATH];
+            icon_path(&g_icons[i], p, sizeof p);
+            open_path(p);
+        }
+}
+
+static char g_rename_path[FS_PATH];
+static void rename_done(const char * txt, void * u)
+{
+    LV_UNUSED(u);
+    if(fs_rename(g_rename_path, txt)) desk_refresh(true);
+}
+
+static void desk_rename(void * u)
+{
+    LV_UNUSED(u);
+    for(int i = 0; i < g_n_icons; i++)
+        if(g_icons[i].selected) {
+            icon_path(&g_icons[i], g_rename_path, sizeof g_rename_path);
+            ui_prompt("Renomear", g_icons[i].name, "Renomear", rename_done, NULL);
+            return;
+        }
+}
+
+static void desk_delete_now(void * u)
+{
+    LV_UNUSED(u);
+    for(int i = 0; i < g_n_icons; i++)
+        if(g_icons[i].selected) {
+            char p[FS_PATH];
+            icon_path(&g_icons[i], p, sizeof p);
+            fs_delete(p);
+        }
+    desk_refresh(true);
+}
+
+static void desk_delete(void * u)
+{
+    LV_UNUSED(u);
+    int n = 0;
+    const char * one = NULL;
+    for(int i = 0; i < g_n_icons; i++) if(g_icons[i].selected) { n++; one = g_icons[i].name; }
+    if(!n) return;
+    char t[320];
+    if(n == 1) snprintf(t, sizeof t, "\"%s\" será apagado definitivamente.", one);
+    else snprintf(t, sizeof t, "%d itens serão apagados definitivamente.", n);
+    ui_confirm("Excluir?", t, "Excluir", desk_delete_now, NULL);
+}
+
+static void desk_copy(void * cut)
+{
+    const char * paths[256];
+    static char buf[256][FS_PATH];
+    int n = 0;
+    for(int i = 0; i < g_n_icons && n < 256; i++)
+        if(g_icons[i].selected) {
+            icon_path(&g_icons[i], buf[n], FS_PATH);
+            paths[n] = buf[n];
+            n++;
+        }
+    fs_clip_set(paths, n, cut != NULL);
+}
+
+static void desk_paste(void * u)
+{
+    LV_UNUSED(u);
+    fs_clip_paste(SH.desk_dir);
+    desk_refresh(true);
+}
+
+static void desk_new_folder(void * u)
+{
+    LV_UNUSED(u);
+    char p[FS_PATH];
+    if(fs_new_folder(SH.desk_dir, p, sizeof p)) {
+        desk_refresh(true);
+        snprintf(g_rename_path, sizeof g_rename_path, "%s", p);
+        ui_prompt("Nome da nova pasta", path_base(p), "Criar", rename_done, NULL);
+    }
+}
+
+static void desk_new_file(void * u)
+{
+    LV_UNUSED(u);
+    char p[FS_PATH];
+    if(fs_new_file(SH.desk_dir, p, sizeof p)) {
+        desk_refresh(true);
+        snprintf(g_rename_path, sizeof g_rename_path, "%s", p);
+        ui_prompt("Nome do novo documento", path_base(p), "Criar", rename_done, NULL);
+    }
+}
+
+static void desk_arrange(void * u)
+{
+    LV_UNUSED(u);
+    for(int i = 0; i < g_n_icons; i++) {
+        int32_t x, y;
+        grid_pos(i, &x, &y);
+        lv_obj_set_pos(g_icons[i].obj, x, y);
+    }
+    pos_save();
+}
+
+static void desk_terminal(void * u) { LV_UNUSED(u); ui_open_app("terminal", SH.desk_dir); }
+static void desk_files(void * u) { LV_UNUSED(u); ui_open_app("arquivos", SH.desk_dir); }
+static void desk_wall(void * u) { LV_UNUSED(u); ui_open_app("ajustes", "aparencia"); }
+static void desk_reload(void * u) { LV_UNUSED(u); desk_refresh(true); }
+
+static void icon_ctx_cb(lv_event_t * e)
+{
+    dicon_t * d = icon_of(lv_event_get_current_target(e));
+    if(!d) return;
+    if(!d->selected) {
+        select_none();
+        icon_select(d, true);
+    }
+    lv_point_t * pt = lv_event_get_param(e);
+    static const menu_item_t items[] = {
+        { IC_FOLDER_OPEN, "Abrir", desk_open_sel, NULL, false },
+        { NULL, NULL, NULL, NULL, false },
+        { IC_CUT, "Recortar", desk_copy, (void *)1, false },
+        { IC_COPY, "Copiar", desk_copy, NULL, false },
+        { IC_PEN, "Renomear", desk_rename, NULL, false },
+        { NULL, NULL, NULL, NULL, false },
+        { IC_TRASH, "Excluir", desk_delete, NULL, true },
+    };
+    ui_context_menu(pt->x, pt->y, items, 7);
+}
+
+static void desk_ctx_cb(lv_event_t * e)
+{
+    lv_point_t * pt = lv_event_get_param(e);
+    select_none();
+    menu_item_t items[12];
+    int n = 0;
+    items[n++] = (menu_item_t){ IC_FILE_TEXT, "Novo documento", desk_new_file, NULL, false };
+    items[n++] = (menu_item_t){ IC_FOLDER_PLUS, "Nova pasta", desk_new_folder, NULL, false };
+    if(fs_clip_has()) items[n++] = (menu_item_t){ IC_PASTE, "Colar", desk_paste, NULL, false };
+    items[n++] = (menu_item_t){ NULL, NULL, NULL, NULL, false };
+    items[n++] = (menu_item_t){ IC_BARS, "Organizar ícones", desk_arrange, NULL, false };
+    items[n++] = (menu_item_t){ IC_SYNC, "Atualizar", desk_reload, NULL, false };
+    items[n++] = (menu_item_t){ NULL, NULL, NULL, NULL, false };
+    items[n++] = (menu_item_t){ IC_TERMINAL, "Abrir terminal aqui", desk_terminal, NULL, false };
+    items[n++] = (menu_item_t){ IC_FOLDER_OPEN, "Abrir no Arquivos", desk_files, NULL, false };
+    items[n++] = (menu_item_t){ IC_PALETTE, "Mudar papel de parede", desk_wall, NULL, false };
+    ui_context_menu(pt->x, pt->y, items, n);
+}
+
+static void icon_key_cb(lv_event_t * e)
+{
+    uint32_t k = lv_event_get_key(e);
+    dicon_t * d = icon_of(lv_event_get_current_target(e));
+    if(!d) return;
+    if(k == LV_KEY_ENTER) {
+        if(!d->selected) { select_none(); icon_select(d, true); }
+        desk_open_sel(NULL);
+    }
+}
+
+static void icon_focus_cb(lv_event_t * e)
+{
+    dicon_t * d = icon_of(lv_event_get_current_target(e));
+    lv_indev_t * in = lv_indev_active();
+    if(d && in && lv_indev_get_type(in) == LV_INDEV_TYPE_KEYPAD) {
+        select_none();
+        icon_select(d, true);
+    }
+}
+
+/* selecao por retangulo no fundo */
+static void desk_press_cb(lv_event_t * e)
+{
+    lv_indev_t * in = lv_indev_active();
+    if(!in) return;
+    if(!(input_mods() & MOD_CTRL)) select_none();
+    lv_indev_get_point(in, &SH.rub_start);
+    SH.rubbering = true;
+    LV_UNUSED(e);
+}
+
+static void desk_pressing_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    lv_indev_t * in = lv_indev_active();
+    if(!in || !SH.rubbering) return;
+    lv_point_t p;
+    lv_indev_get_point(in, &p);
+    lv_area_t r = { LV_MIN(p.x, SH.rub_start.x), LV_MIN(p.y, SH.rub_start.y),
+                    LV_MAX(p.x, SH.rub_start.x), LV_MAX(p.y, SH.rub_start.y) };
+    if(lv_area_get_width(&r) < 4 && lv_area_get_height(&r) < 4) return;
+    if(!SH.rubber) {
+        SH.rubber = ui_box(U.desk);
+        lv_obj_set_style_bg_color(SH.rubber, C(ui_accent()), 0);
+        lv_obj_set_style_bg_opa(SH.rubber, LV_OPA_20, 0);
+        lv_obj_set_style_border_color(SH.rubber, C(ui_accent()), 0);
+        lv_obj_set_style_border_width(SH.rubber, 1, 0);
+    }
+    lv_obj_set_pos(SH.rubber, r.x1, r.y1);
+    lv_obj_set_size(SH.rubber, lv_area_get_width(&r), lv_area_get_height(&r));
+    for(int i = 0; i < g_n_icons; i++) {
+        lv_area_t a, out;
+        lv_obj_get_coords(g_icons[i].obj, &a);
+        bool hit = lv_area_intersect(&out, &a, &r);
+        if(hit != g_icons[i].selected) icon_select(&g_icons[i], hit);
+    }
+}
+
+static void desk_release_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    SH.rubbering = false;
+    if(SH.rubber) {
+        lv_obj_delete(SH.rubber);
+        SH.rubber = NULL;
+    }
+    shell_set_keyboard_desktop();
+}
+
+static void desk_refresh(bool force)
+{
+    struct stat st;
+    if(stat(SH.desk_dir, &st) != 0) return;
+    if(!force && st.st_mtime == SH.desk_mtime) return;
+    SH.desk_mtime = st.st_mtime;
+
+    /* guarda selecao */
+    char ** sel = NULL;
+    int nsel = 0;
+    for(int i = 0; i < g_n_icons; i++)
+        if(g_icons[i].selected) {
+            char ** ns = realloc(sel, sizeof(char *) * (nsel + 1));
+            if(!ns) break;
+            sel = ns;
+            sel[nsel++] = strdup(g_icons[i].name);
+        }
+    for(int i = 0; i < g_n_icons; i++) lv_obj_delete(g_icons[i].obj);
+    free(g_icons);
+    g_icons = NULL;
+    g_n_icons = 0;
+
+    fs_ent_t * ents;
+    int n = fs_list(SH.desk_dir, &ents, false);
+    if(n > 0) {
+        g_icons = calloc((size_t)n, sizeof(dicon_t));
+        dpos_t * pos;
+        int np = pos_load(&pos);
+        lv_group_t * prev = ui_get_group();
+        ui_set_group(SH.desk_group);
+        int auto_idx = 0;
+        for(int i = 0; i < n && g_icons; i++) {
+            dicon_t * d = &g_icons[g_n_icons++];
+            snprintf(d->name, sizeof d->name, "%s", ents[i].name);
+            lv_obj_t * o = ui_button(U.desk, S(8), icon_click_cb, NULL);
+            d->obj = o;
+            lv_obj_set_size(o, cell_w() - S(6), LV_SIZE_CONTENT);
+            lv_obj_set_style_pad_ver(o, S(6), 0);
+            lv_obj_set_style_pad_hor(o, S(4), 0);
+            lv_obj_set_flex_flow(o, LV_FLEX_FLOW_COLUMN);
+            lv_obj_set_flex_align(o, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_style_pad_row(o, S(4), 0);
+            const char * ic = ents[i].is_dir ? IC_FOLDER : is_image_name(d->name) ? IC_IMAGE :
+                              is_text_name(d->name) ? IC_FILE_TEXT : IC_FILE;
+            lv_obj_t * il = ui_label(o, ic, U.f_icon_big, ents[i].is_dir ? TX_ACCENT : TX_NORMAL);
+            LV_UNUSED(il);
+            lv_obj_t * nl = ui_label(o, d->name, U.f_small, TX_NORMAL);
+            lv_obj_set_width(nl, lv_pct(100));
+            lv_obj_set_style_text_align(nl, LV_TEXT_ALIGN_CENTER, 0);
+            lv_label_set_long_mode(nl, LV_LABEL_LONG_DOT);
+            lv_obj_set_style_max_height(nl, S(34), 0);
+            /* sombra no texto nao existe no LVGL: contorno sutil para ler sobre o fundo */
+            lv_obj_add_event_cb(o, icon_press_cb, LV_EVENT_PRESSED, NULL);
+            lv_obj_add_event_cb(o, icon_drag_cb, LV_EVENT_PRESSING, NULL);
+            lv_obj_add_event_cb(o, icon_release_cb, LV_EVENT_RELEASED, NULL);
+            lv_obj_add_event_cb(o, icon_ctx_cb, UI_EVENT_CONTEXT, NULL);
+            lv_obj_add_event_cb(o, icon_key_cb, LV_EVENT_KEY, NULL);
+            lv_obj_add_event_cb(o, icon_focus_cb, LV_EVENT_FOCUSED, NULL);
+            int32_t x = -1, y = -1;
+            for(int k = 0; k < np; k++)
+                if(!strcmp(pos[k].name, d->name)) { x = pos[k].x; y = pos[k].y; break; }
+            if(x < 0 || x > U.w - S(40) || y < shell_top_h() || y > U.h - S(40)) {
+                /* proxima celula livre da grade */
+                for(;;) {
+                    grid_pos(auto_idx++, &x, &y);
+                    bool busy = false;
+                    for(int k = 0; k < g_n_icons - 1 && !busy; k++)
+                        busy = lv_obj_get_x(g_icons[k].obj) == x && lv_obj_get_y(g_icons[k].obj) == y;
+                    if(!busy || auto_idx > 500) break;
+                }
+            }
+            lv_obj_set_pos(o, x, y);
+            for(int k = 0; k < nsel; k++) if(!strcmp(sel[k], d->name)) icon_select(d, true);
+        }
+        free(pos);
+        ui_set_group(prev);
+    }
+    free(ents);
+    for(int k = 0; k < nsel; k++) free(sel[k]);
+    free(sel);
+}
+
+void shell_desktop_refresh(void) { desk_refresh(true); }
+
+static void desk_timer(lv_timer_t * t)
+{
+    LV_UNUSED(t);
+    desk_refresh(false);
+}
+
+/* tecla Delete/F2 com icones selecionados (vem do ui_key_hook) */
+bool shell_desk_key(uint32_t key, int linux_code)
+{
+    if(wm_active() && !wm_active()->minimized) return false;
+    bool any = false;
+    for(int i = 0; i < g_n_icons; i++) any |= g_icons[i].selected;
+    if(!any) return false;
+    if(key == LV_KEY_DEL) { desk_delete(NULL); return true; }
+    if(linux_code == 60 /* KEY_F2 */) { desk_rename(NULL); return true; }
+    return false;
+}
+
+/* --------------------------------------------------------------- tela */
+
+static void bar_ctx_cb(lv_event_t * e) { LV_UNUSED(e); }
+
+static lv_obj_t * bar_btn(lv_obj_t * parent, lv_event_cb_t cb)
+{
+    lv_obj_t * b = ui_button(parent, S(6), cb, NULL);
+    lv_group_remove_obj(b);
+    lv_obj_set_size(b, LV_SIZE_CONTENT, S(24));
+    lv_obj_set_style_pad_hor(b, S(9), 0);
+    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(b, S(6), 0);
+    return b;
+}
+
+void shell_build(void)
+{
+    /* timers da tela anterior */
+    if(SH.t_clock) lv_timer_delete(SH.t_clock);
+    if(SH.t_status) lv_timer_delete(SH.t_status);
+    if(SH.t_desk) lv_timer_delete(SH.t_desk);
+    lv_obj_t * old = U.scr;
+    lv_image_dsc_t * old_wall = SH.wall_dsc;
+    if(SH.desk_group) {
+        if(U.keypad && lv_indev_get_group(U.keypad) == SH.desk_group) lv_indev_set_group(U.keypad, NULL);
+        lv_group_delete(SH.desk_group);
+    }
+    memset(&SH, 0, sizeof SH);
+    free(g_icons);
+    g_icons = NULL;
+    g_n_icons = 0;
+    ui_toasts_reset();
+
+    ui_styles_apply();
+    lv_obj_t * scr = lv_obj_create(NULL);
+    lv_obj_remove_style_all(scr);
+    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+    ui_root_style(scr);
+    U.scr = scr;
+
+    U.wall = lv_image_create(scr);
+    lv_obj_remove_flag(U.wall, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(U.wall, LV_OBJ_FLAG_HIDDEN);
+
+    U.desk = ui_box(scr);
+    lv_obj_set_size(U.desk, U.w, U.h);
+    lv_obj_add_flag(U.desk, LV_OBJ_FLAG_CLICKABLE | NO_HOVER);
+    lv_obj_add_event_cb(U.desk, desk_press_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(U.desk, desk_pressing_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(U.desk, desk_release_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(U.desk, desk_ctx_cb, UI_EVENT_CONTEXT, NULL);
+
+    U.wins = ui_box(scr);
+    lv_obj_set_size(U.wins, U.w, U.h);
+
+    /* barra superior */
+    SH.bar = ui_box(scr);
+    lv_obj_set_size(SH.bar, U.w, shell_top_h());
+    ui_glass(SH.bar, 0);
+    lv_obj_set_style_border_side(SH.bar, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_add_flag(SH.bar, LV_OBJ_FLAG_CLICKABLE | NO_HOVER);
+    lv_obj_add_event_cb(SH.bar, bar_ctx_cb, UI_EVENT_CONTEXT, NULL);
+    lv_obj_set_flex_flow(SH.bar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(SH.bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(SH.bar, S(4), 0);
+    lv_obj_set_style_pad_column(SH.bar, S(2), 0);
+
+    ui_set_group(NULL);
+    SH.start = bar_btn(SH.bar, start_cb);
+    ui_label(SH.start, "beleleuOS", U.f_semi, TX_NORMAL);
+    SH.app_lbl = ui_label(SH.bar, "", U.f_base, TX_DIM);
+    lv_obj_set_style_pad_left(SH.app_lbl, S(8), 0);
+    ui_spacer(SH.bar);
+
+    SH.net_btn = bar_btn(SH.bar, net_click_cb);
+    SH.net_ic = ui_label(SH.net_btn, IC_WIRED, NULL, TX_DIM);
+    SH.bat_btn = bar_btn(SH.bar, bat_click_cb);
+    SH.bat_lbl = ui_label(SH.bat_btn, "", U.f_small, TX_NORMAL);
+    lv_obj_add_flag(SH.bat_btn, LV_OBJ_FLAG_HIDDEN);
+    SH.bell_btn = bar_btn(SH.bar, bell_click_cb);
+    SH.bell_lbl = ui_label(SH.bell_btn, IC_BELL, NULL, TX_DIM);
+    lv_obj_t * cb = bar_btn(SH.bar, clock_click_cb);
+    SH.clock = ui_label(cb, "", NULL, TX_NORMAL);
+    lv_obj_t * pb = bar_btn(SH.bar, power_click_cb);
+    ui_label(pb, IC_POWER, NULL, TX_NORMAL);
+
+    /* dock */
+    SH.dock = ui_box(scr);
+    lv_obj_set_size(SH.dock, U.w - 2 * S(12), dock_h());
+    lv_obj_align(SH.dock, LV_ALIGN_BOTTOM_MID, 0, -S(10));
+    ui_glass(SH.dock, S(14));
+    lv_obj_add_flag(SH.dock, LV_OBJ_FLAG_CLICKABLE | NO_HOVER);
+    lv_obj_set_flex_flow(SH.dock, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(SH.dock, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(SH.dock, S(6), 0);
+
+    U.overlay = ui_box(scr);
+    lv_obj_set_size(U.overlay, U.w, U.h);
+
+    SH.desk_group = lv_group_create();
+    lv_group_set_wrap(SH.desk_group, true);
+    snprintf(SH.desk_dir, sizeof SH.desk_dir, "%s/Desktop", U.home);
+    if(!fs_is_dir(SH.desk_dir)) {
+#ifdef _WIN32
+        mkdir(SH.desk_dir);
+#else
+        mkdir(SH.desk_dir, 0755);
+        if(U.uid > 0 && chown(SH.desk_dir, (uid_t)U.uid, (gid_t)U.gid) != 0) LV_LOG_WARN("chown Desktop");
+#endif
+    }
+
+    lv_screen_load(scr);
+    if(old) lv_obj_delete(old);
+    img_dsc_free(old_wall);
+    SH.wall_dsc = NULL;
+    shell_wall_changed();
+    if(!SH.wall_dsc && U.p.wallpaper != WALL_SOLID) {
+        /* imagem falhou: cai no degrade */
+        int keep = U.p.wallpaper;
+        U.p.wallpaper = WALL_GRADIENT;
+        shell_wall_changed();
+        U.p.wallpaper = keep;
+    }
+
+    clock_tick(NULL);
+    SH.t_clock = lv_timer_create(clock_tick, 2000, NULL);
+    update_status(NULL);
+    SH.t_status = lv_timer_create(update_status, 5000, NULL);
+    desk_refresh(true);
+    SH.t_desk = lv_timer_create(desk_timer, 3000, NULL);
+    build_dock();
+    shell_notif_changed();
+    shell_set_keyboard_desktop();
+    if(U.p.dock_autohide) dock_set_hidden(true);
+}
+
+/* reaplica preferencias visuais sem fechar nada */
+void shell_rebuild(void)
+{
+    ui_fonts_pick();
+    ui_styles_apply();
+    shell_wall_changed();
+    lv_obj_set_size(SH.dock, U.w - 2 * S(12), dock_h());
+    if(!U.p.dock_autohide) dock_set_hidden(false);
+    else dock_set_hidden(true);
+    build_dock();
+    desk_refresh(true);
+    wm_relayout();
+}
+
+void shell_exit_session(void)
+{
+    ui_popover_close();
+    if(ui_dialog_open()) ui_dialog_cancel();
+    wm_close_all();
+    if(SH.t_clock) lv_timer_delete(SH.t_clock);
+    if(SH.t_status) lv_timer_delete(SH.t_status);
+    if(SH.t_desk) lv_timer_delete(SH.t_desk);
+    if(U.keypad && lv_indev_get_group(U.keypad) == SH.desk_group) lv_indev_set_group(U.keypad, NULL);
+    if(SH.desk_group) lv_group_delete(SH.desk_group);
+    lv_image_dsc_t * wall = SH.wall_dsc;
+    memset(&SH, 0, sizeof SH);
+    free(g_icons);          /* os objetos somem junto com a tela */
+    g_icons = NULL;
+    g_n_icons = 0;
+    fs_clip_set(NULL, 0, false);
+    login_show();           /* apaga a tela antiga */
+    img_dsc_free(wall);
+}
+
+/* ------------------------------------------------------------- teclado */
+
+bool ui_key_hook(uint32_t key, const char * utf8, int mods, int code)
+{
+    LV_UNUSED(utf8);
+    /* atalhos globais */
+    if((mods & MOD_ALT) && code == 15 /* KEY_TAB */) { ui_popover_close(); wm_cycle(); return true; }
+    if((mods & MOD_ALT) && code == 62 /* KEY_F4 */) { if(wm_active()) wm_request_close(wm_active()); return true; }
+    if((mods & MOD_CTRL) && (mods & MOD_ALT) && code == 20 /* KEY_T */) { ui_open_app("terminal", NULL); return true; }
+    if((mods & MOD_SUPER) && code == 18 /* KEY_E */) { ui_open_app("arquivos", NULL); return true; }
+    if((mods & MOD_SUPER) && code == 32 /* KEY_D */) {
+        ui_win_t * list[32];
+        int n = wm_list(list, 32);
+        for(int i = 0; i < n; i++) wm_minimize(list[i]);
+        return true;
+    }
+    if(code == 125 || code == 126) { shell_toggle_menu(); return true; }   /* tecla Windows sozinha */
+    if(key == LV_KEY_ESC && ui_popover_open()) { ui_popover_close(); return true; }
+    if(ui_dialog_open() || ui_popover_open()) return false;
+
+    ui_win_t * w = wm_active();
+    if(w && !w->minimized && w->on_key && w->on_key(w, key, utf8, mods)) return true;
+    if(!w || w->minimized) return shell_desk_key(key, code);
+    return false;
+}
