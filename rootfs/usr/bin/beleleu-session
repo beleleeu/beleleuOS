@@ -29,10 +29,21 @@ if [ "$n" -ge "$MAX_FAILS" ]; then
   login_text
 fi
 
-echo "==== $(date) inicio da sessao grafica ====" >> "$LOG"
-/usr/bin/beleleuOS_GUI >> "$LOG" 2>&1
-rc=$?
-echo "==== saiu com codigo $rc ====" >> "$LOG"
+# Codigos de saida da GUI: 0 = usuario saiu; 2 = sem placa DRM utilizavel;
+# 3 = nenhum quadro na tela em 5 s; 10 = reiniciar (mudou a resolucao).
+restarts=0
+while :; do
+  echo "==== $(date) inicio da sessao grafica ====" >> "$LOG"
+  /usr/bin/beleleuOS_GUI >> "$LOG" 2>&1
+  rc=$?
+  echo "==== saiu com codigo $rc ====" >> "$LOG"
+  # a GUI desliga o teclado do tty enquanto roda; se ela morreu sem religar,
+  # religa aqui (senao o login em texto do tty1 ficaria sem teclado)
+  kbd_mode -u 2>/dev/null || kbd_mode -a 2>/dev/null
+  [ "$rc" -eq 10 ] || break
+  restarts=$((restarts + 1))
+  [ "$restarts" -le 5 ] || break   # evita laco infinito se algo der errado
+done
 
 if [ "$rc" -eq 0 ]; then
   # saida pedida pelo usuario: nao reabrir a GUI neste boot

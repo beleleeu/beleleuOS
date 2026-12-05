@@ -4,11 +4,22 @@ export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
+# /dev/pts: o Terminal da interface grafica usa pseudo-terminais (forkpty)
+mkdir -p /dev/pts /dev/shm
+mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+mount -t tmpfs -o mode=1777 tmpfs /dev/shm
 
 hostname -F /etc/hostname
 
+# Disco de persistencia: primeiro um ext4 com o rotulo BELELEU_DATA (qualquer
+# controladora: virtio, SATA, USB); senao /dev/vda como antes (QEMU).
+# Nunca monta um disco sem esse rotulo em outro lugar, para nao tocar em
+# discos de outros sistemas.
+DATA_DEV=$(findfs LABEL=BELELEU_DATA 2>/dev/null)
+[ -n "$DATA_DEV" ] || DATA_DEV=/dev/vda
+
 mkdir -p /data
-if mount -t ext4 /dev/vda /data; then
+if [ -b "$DATA_DEV" ] && mount -t ext4 "$DATA_DEV" /data; then
   echo "disco montado"
 
   mkdir -p /data/etc
@@ -49,6 +60,12 @@ else
   echo "sem disco"
   chown beleleu:beleleu /home/beleleu
 fi
+
+# Pastas padrao do usuario (a interface grafica usa Desktop/Documentos/Imagens)
+for d in Desktop Documentos Imagens; do
+  mkdir -p "/home/beleleu/$d"
+  chown beleleu:beleleu "/home/beleleu/$d"   # o initramfs vem todo como root
+done
 
 echo ""
 echo "---------------------------"

@@ -17,8 +17,7 @@
 /* Cor: 32 bits = DRM_FORMAT_XRGB8888 (suportado pelo virtio-gpu) */
 #define LV_COLOR_DEPTH 32
 
-/* Memoria: usar malloc da libc. 1920x1080 + imagens do SquareLine nao cabem
- * nos 64 KiB do alocador interno padrao. */
+/* Memoria: usar malloc da libc (o alocador interno tem so 64 KiB). */
 #define LV_USE_STDLIB_MALLOC    LV_STDLIB_CLIB
 #define LV_USE_STDLIB_STRING    LV_STDLIB_CLIB
 #define LV_USE_STDLIB_SPRINTF   LV_STDLIB_CLIB
@@ -42,34 +41,43 @@
 #define LV_USE_EVDEV     1
 #endif
 
-/* Fontes Montserrat usadas normalmente pelo SquareLine. Se o export do
- * SquareLine usar outro tamanho, habilite-o aqui (o erro de link mostra
- * qual: "undefined reference to lv_font_montserrat_NN"). */
-#define LV_FONT_MONTSERRAT_10 1
-#define LV_FONT_MONTSERRAT_12 1
-#define LV_FONT_MONTSERRAT_14 1
-#define LV_FONT_MONTSERRAT_16 1
-#define LV_FONT_MONTSERRAT_18 1
-#define LV_FONT_MONTSERRAT_20 1
-#define LV_FONT_MONTSERRAT_22 1
-#define LV_FONT_MONTSERRAT_24 1
-#define LV_FONT_MONTSERRAT_26 1
-#define LV_FONT_MONTSERRAT_28 1
-#define LV_FONT_MONTSERRAT_30 1
-#define LV_FONT_MONTSERRAT_32 1
-#define LV_FONT_MONTSERRAT_36 1
-#define LV_FONT_MONTSERRAT_40 1
-#define LV_FONT_MONTSERRAT_48 1
-#define LV_FONT_DEFAULT &lv_font_montserrat_14
+/* Fontes: so as geradas em gui/fonts (Inter, Cascadia Mono, icones). As
+ * Montserrat do LVGL ficam fora do binario (economia de ~1 MB). */
+#define LV_FONT_MONTSERRAT_14 0
+#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(bl_inter_14)
+#define LV_FONT_DEFAULT &bl_inter_14
 
-/* Imagens exportadas pelo SquareLine (PNG embutido ou arquivos) */
+/* Imagens do visualizador e do papel de parede: PNG, JPG e BMP */
 #define LV_USE_LODEPNG 1
+#define LV_USE_TJPGD 1
+#define LV_USE_BMP 1
 #define LV_USE_FS_STDIO 1
 #if LV_USE_FS_STDIO
     #define LV_FS_STDIO_LETTER 'A'
     #define LV_FS_STDIO_PATH ""
     #define LV_FS_STDIO_CACHE_SIZE 0
 #endif
+
+/* Cache de imagens decodificadas (papel de parede, icones): 8 MB */
+#define LV_CACHE_DEF_SIZE (8 * 1024 * 1024)
+
+/* Widgets que a interface nao usa */
+#define LV_USE_CALENDAR 0
+#define LV_USE_KEYBOARD 0
+#define LV_USE_LOTTIE 0
+#define LV_USE_SPAN 0
+#define LV_USE_TABVIEW 0
+#define LV_USE_TILEVIEW 0
+#define LV_USE_WIN 0
+#define LV_USE_MENU 0
+#define LV_USE_MSGBOX 0
+#define LV_USE_SPINBOX 0
+#define LV_USE_ROLLER 0
+#define LV_USE_DROPDOWN 0
+#define LV_USE_ANIMIMAGE 0
+#define LV_USE_IMAGEBUTTON 0
+#define LV_USE_LED 0
+#define LV_USE_SCALE 0
 
 /* Sem exemplos/demos */
 #define LV_BUILD_EXAMPLES 0

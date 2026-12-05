@@ -74,12 +74,36 @@ if ! grep -q "beleleuOS-patch" "$DRM_C"; then
   mv "$DRM_C.new" "$DRM_C"
   grep -q "beleleuOS-patch" "$DRM_C" || { echo "ERRO: patch do driver DRM do LVGL nao aplicado"; exit 1; }
 fi
+# Segundo patch: o driver sempre usa conn->modes[0]. Para o usuario escolher a
+# resolucao em Ajustes > Tela, o modo passa a vir de beleleu_pick_mode()
+# (gui/main.c), que procura o modo pedido em BELELEU_MODE e cai no [0].
+if ! grep -q "beleleu_pick_mode" "$DRM_C"; then
+  sed -i 's/&conn->modes\[0\], sizeof(drmModeModeInfo)/\&conn->modes[beleleu_pick_mode(conn->modes, conn->count_modes)], sizeof(drmModeModeInfo)/' "$DRM_C"
+  sed -i 's/drm_dev->width = conn->modes\[0\]\.hdisplay;/drm_dev->width = drm_dev->mode.hdisplay;/' "$DRM_C"
+  sed -i 's/drm_dev->height = conn->modes\[0\]\.vdisplay;/drm_dev->height = drm_dev->mode.vdisplay;/' "$DRM_C"
+  sed -i '0,/#include <xf86drmMode.h>/s//#include <xf86drmMode.h>\nint beleleu_pick_mode(const drmModeModeInfo * modes, int n); \/* beleleuOS-mode *\//' "$DRM_C"
+  [[ $(grep -c "beleleu_pick_mode\|drm_dev->mode.hdisplay\|drm_dev->mode.vdisplay" "$DRM_C") -ge 4 ]] \
+    || { echo "ERRO: patch de escolha de resolucao do driver DRM nao aplicado"; exit 1; }
+fi
 
 echo "[beleleuOS] Building beleleuOS_GUI"
+# headers que a GUI precisa (Ubuntu/Debian: libdrm-dev, libcrypt-dev)
+for h in /usr/include/crypt.h /usr/include/pty.h; do
+  [[ -f "$h" ]] || { echo "ERRO: falta $h - sudo apt install -y libcrypt-dev libc6-dev"; exit 1; }
+done
+pkg-config --exists libdrm || { echo "ERRO: falta libdrm - sudo apt install -y libdrm-dev pkg-config"; exit 1; }
+ls "$ROOT"/gui/fonts/*.c >/dev/null 2>&1 || { echo "ERRO: gui/fonts vazio - rode tools/gen-fonts.sh"; exit 1; }
 cmake -S "$ROOT/gui" -B "$WORK/gui-build" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$WORK/gui-build" -j"$(nproc)"
 install -D -m 0755 "$WORK/gui-build/beleleuOS_GUI" "$ROOTFS/usr/bin/beleleuOS_GUI"
 chmod 0755 "$ROOTFS/usr/bin/beleleu-session" "$ROOTFS/init" "$ROOTFS/etc/init.d/rcS"
+
+# Dados da interface: licencas (citadas em "Sobre"), pasta de papeis de
+# parede e as pastas padrao do usuario (o rcS recria se faltarem).
+install -d "$ROOTFS/usr/share/beleleu/licencas" "$ROOTFS/usr/share/beleleu/wallpapers"
+install -m 0644 "$ROOT"/gui/fonts/LICENSE-*.txt "$ROOTFS/usr/share/beleleu/licencas/"
+[[ -f "$ROOT/lvgl/LICENCE.txt" ]] && install -m 0644 "$ROOT/lvgl/LICENCE.txt" "$ROOTFS/usr/share/beleleu/licencas/LICENSE-LVGL.txt"
+mkdir -p "$ROOTFS"/home/beleleu/{Desktop,Documentos,Imagens}   # dono ajustado pelo rcS no boot
 
 # Bibliotecas dinamicas da GUI (glibc, libdrm, ld-linux) dentro do rootfs
 echo "[beleleuOS] Copying GUI runtime libraries"
@@ -130,13 +154,43 @@ else
   scripts/config --enable VIRTIO_PCI
   scripts/config --enable VIRTIO_BLK
   scripts/config --enable EXT4_FS
+  scripts/config --enable EXT4_USE_FOR_EXT2   # disco formatado com o mke2fs do BusyBox
   scripts/config --enable EFI
   scripts/config --enable EFI_STUB
   scripts/config --enable FB_EFI
   scripts/config --enable SYSFB_SIMPLEFB
+  # Video alem do virtio-gpu (a GUI precisa de /dev/dri/card*):
+  #  simpledrm  = framebuffer do firmware (UEFI/VESA) -> funciona em quase todo PC real
+  #  vmwgfx     = VirtualBox (VMSVGA) e VMware;  vboxvideo = VirtualBox (VBoxSVGA/VBoxVGA)
+  #  bochs      = QEMU -vga std
+  scripts/config --enable DRM_SIMPLEDRM
+  scripts/config --enable DRM_VMWGFX
+  scripts/config --enable DRM_VBOXVIDEO
+  scripts/config --enable DRM_BOCHS
+  # Teclado/mouse PS/2 (VirtualBox, notebooks) e USB antigo (OHCI/UHCI)
+  scripts/config --enable SERIO_I8042
+  scripts/config --enable KEYBOARD_ATKBD
+  scripts/config --enable INPUT_MOUSE
+  scripts/config --enable MOUSE_PS2
+  scripts/config --enable USB_OHCI_HCD
+  scripts/config --enable USB_OHCI_HCD_PCI
+  scripts/config --enable USB_UHCI_HCD
+  # Discos SATA/IDE/USB (persistencia fora do QEMU) e rede comum
+  scripts/config --enable ATA
+  scripts/config --enable SATA_AHCI
+  scripts/config --enable ATA_PIIX
+  scripts/config --enable BLK_DEV_SD
+  scripts/config --enable USB_STORAGE
+  scripts/config --enable E1000
+  scripts/config --enable E1000E
+  scripts/config --enable R8169
 
   make olddefconfig
-  grep -E '^CONFIG_(DRM_VIRTIO_GPU|INPUT_EVDEV|USB_HID|VIRTIO_INPUT|EFI_STUB)=' .config
+  grep -E '^CONFIG_(DRM_VIRTIO_GPU|DRM_SIMPLEDRM|DRM_VMWGFX|DRM_VBOXVIDEO|DRM_BOCHS|INPUT_EVDEV|USB_HID|VIRTIO_INPUT|MOUSE_PS2|SATA_AHCI|EFI_STUB)=' .config
+  # olddefconfig descarta em silencio o que nao tiver dependencia satisfeita
+  for c in DRM_SIMPLEDRM DRM_VMWGFX INPUT_EVDEV MOUSE_PS2 SATA_AHCI; do
+    grep -q "^CONFIG_$c=y" .config || echo "AVISO: CONFIG_$c nao ficou ligado no kernel"
+  done
   make -j"$(nproc)" bzImage
   cp "$WORK/linux-src/arch/x86/boot/bzImage" "$OUT/bzImage"
 fi

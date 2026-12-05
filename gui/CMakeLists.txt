@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(beleleuOS_GUI C)
 
-# LVGL 9.2.2 em ../lvgl (baixado pelo build.sh, que tambem aplica o patch do driver DRM)
+# LVGL 9.2.2 em ../lvgl (baixado pelo build.sh, que tambem aplica os patches do driver DRM)
 set(LVGL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../lvgl)
 if(NOT EXISTS ${LVGL_DIR}/lvgl.h)
   message(FATAL_ERROR "LVGL nao encontrado em ${LVGL_DIR}. Rode ./build.sh")
@@ -14,6 +14,8 @@ set(CMAKE_C_STANDARD 99)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
+# GNU: forkpty, seteuid, strdup...
+add_compile_definitions(_GNU_SOURCE)
 
 file(GLOB_RECURSE LVGL_SOURCES ${LVGL_DIR}/src/*.c)
 add_library(lvgl STATIC ${LVGL_SOURCES})
@@ -21,32 +23,20 @@ target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
 target_include_directories(lvgl PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}      # lv_conf.h
   ${LVGL_DIR}                      # "lvgl.h"
-  ${LVGL_DIR}/..                   # "lvgl/lvgl.h" (alguns exports do SquareLine)
+  ${LVGL_DIR}/..                   # "lvgl/lvgl.h"
   ${DRM_INCLUDE_DIRS})
 
-# Export do SquareLine Studio (Export > Export UI Files) em gui/squareline/
-file(GLOB_RECURSE UI_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/squareline/*.c)
-set(UI_INCLUDE_DIRS "")
-foreach(src ${UI_SOURCES})
-  get_filename_component(d ${src} DIRECTORY)
-  list(APPEND UI_INCLUDE_DIRS ${d})
-endforeach()
-list(REMOVE_DUPLICATES UI_INCLUDE_DIRS)
-
-# Sem export do SquareLine, usa a area de trabalho propria (gui/desktop)
-if(NOT UI_SOURCES)
-  file(GLOB DESKTOP_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/desktop/*.c)
-  set(UI_SOURCES ${DESKTOP_SOURCES})
-  set(USING_DESKTOP 1)
+# Interface do beleleuOS: gui/desktop (shell, janelas, apps) + fontes geradas
+# por tools/gen-fonts.sh em gui/fonts. (gui/squareline nao e mais usado.)
+file(GLOB DESKTOP_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/desktop/*.c)
+file(GLOB FONT_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/fonts/*.c)
+if(NOT FONT_SOURCES)
+  message(FATAL_ERROR "gui/fonts vazio: rode tools/gen-fonts.sh")
 endif()
 
-add_executable(beleleuOS_GUI main.c cursor.c ${UI_SOURCES})
-target_include_directories(beleleuOS_GUI PRIVATE ${UI_INCLUDE_DIRS} ${DRM_INCLUDE_DIRS})
-if(NOT USING_DESKTOP)
-  target_compile_definitions(beleleuOS_GUI PRIVATE HAVE_SQUARELINE)
-  list(LENGTH UI_SOURCES n)
-  message(STATUS "beleleuOS: export SquareLine com ${n} arquivos .c")
-else()
-  message(STATUS "beleleuOS: usando a area de trabalho gui/desktop")
-endif()
-target_link_libraries(beleleuOS_GUI PRIVATE lvgl ${DRM_LIBRARIES} m pthread)
+add_executable(beleleuOS_GUI main.c cursor.c ${DESKTOP_SOURCES} ${FONT_SOURCES})
+target_include_directories(beleleuOS_GUI PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/desktop ${CMAKE_CURRENT_SOURCE_DIR}/fonts ${DRM_INCLUDE_DIRS})
+target_compile_options(beleleuOS_GUI PRIVATE -Wall -Wno-unused-parameter)
+# crypt: senha do login (login.c); util: forkpty (app_terminal.c)
+target_link_libraries(beleleuOS_GUI PRIVATE lvgl ${DRM_LIBRARIES} crypt util m pthread)
