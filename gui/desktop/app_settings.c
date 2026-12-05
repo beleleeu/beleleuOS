@@ -180,13 +180,12 @@ static void wall_suggestions(set_t * s, lv_obj_t * parent)
     if(!shown) ui_text(parent, "Nenhuma imagem em ~/Imagens ou ~/Desktop. Copie uma para lá ou digite o caminho.", true);
 }
 
-static lv_obj_t * switch_row(lv_obj_t * p, const char * text, bool on, lv_event_cb_t cb, void * u);
-
-static void liquid_cb(lv_event_t * e)
+static void set_liquid(set_t * s, int v)
 {
-    U.p.liquid = lv_obj_has_state(lv_event_get_current_target(e), LV_STATE_CHECKED);
+    U.p.liquid = v;
     saved();
     shell_rebuild();
+    refresh(s, SEC_LOOK);
 }
 
 static void build_look(set_t * s, lv_obj_t * c)
@@ -233,12 +232,17 @@ static void build_look(set_t * s, lv_obj_t * c)
     ui_btn_text(r, NULL, "Usar", true, wall_ta_cb, s);
     wall_suggestions(s, g);
 
-    const char * why = U.p.perf == PERF_ULTRA ? "Desligado no modo Ultra leve (Ajustes > Desempenho)."
+    const char * why = U.p.perf == PERF_ULTRA ? "Não funciona no modo Ultra leve (Ajustes > Desempenho)."
                        : U.p.wallpaper == WALL_SOLID ? "Com fundo de cor sólida não há o que desfocar: use degradê ou imagem."
-                       : "Barra, dock, menus e janelas mostram o papel de parede desfocado atrás deles. "
-                         "Usa cerca de 4 a 8 MB de memória.";
-    g = group_box(c, "Vidro líquido", why);
-    switch_row(g, "Ligar o vidro líquido", U.p.liquid, liquid_cb, s);
+                       : U.p.liquid == LIQUID_BLUR ? "Só desfoque: o papel de parede aparece desfocado atrás de barra, dock, "
+                                                     "menus e janelas, com tinta lisa (mais legível). Usa 4 a 8 MB de memória."
+                       : U.p.liquid == LIQUID_FULL ? "Completo: desfoque com cores mais vivas, brilho no alto, reflexo e "
+                                                     "borda clara. Usa 4 a 8 MB de memória."
+                       : "Barra, dock, menus e janelas com fundo liso, sem desfoque.";
+    g = group_box(c, "Vidro", why);
+    static const char * const lq[] = { "Desligado", "Só desfoque", "Completo" };
+    static const int lqv[] = { LIQUID_OFF, LIQUID_BLUR, LIQUID_FULL };
+    pills(g, s, lq, lqv, 3, U.p.liquid, set_liquid);
 }
 
 /* --------------------------------------------------------- area/dock */

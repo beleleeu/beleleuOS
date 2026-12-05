@@ -771,6 +771,43 @@ static void dock_add(int app)
     SH.dock_app[SH.n_dock++] = app;
 }
 
+static void anim_dock_w(void * o, int32_t v) { lv_obj_set_width(o, v); }
+
+/* A dock tem a largura dos seus icones (cresce ao fixar/abrir apps e encolhe ao
+ * tirar), centralizada, no maximo a largura da tela. Muda com animacao curta. */
+static void dock_fit(void)
+{
+    int32_t pad = S(10), gap = lv_obj_get_style_pad_column(SH.dock, 0), w = 0;
+    uint32_t n = lv_obj_get_child_count(SH.dock);
+    for(uint32_t i = 0; i < n; i++) {
+        lv_obj_t * c = lv_obj_get_child(SH.dock, (int32_t)i);
+        if(lv_obj_check_type(c, &lv_label_class)) {
+            w += lv_text_get_width(lv_label_get_text(c), strlen(lv_label_get_text(c)), U.f_small, 0);
+        }
+        else w += lv_obj_get_style_width(c, 0);
+        if(i) w += gap;
+    }
+    w += 2 * pad;
+    int32_t maxw = U.w - 2 * S(12);
+    if(w > maxw) w = maxw;
+    if(w < dock_h()) w = dock_h();
+    lv_obj_set_style_pad_hor(SH.dock, pad, 0);
+    lv_anim_delete(SH.dock, anim_dock_w);
+    int32_t cur = lv_obj_get_width(SH.dock);
+    uint32_t ms = ui_anim_ms(160);
+    if(ms && cur > 0 && cur != w) {
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, SH.dock);
+        lv_anim_set_values(&a, cur, w);
+        lv_anim_set_duration(&a, ms);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_set_exec_cb(&a, anim_dock_w);
+        lv_anim_start(&a);
+    }
+    else lv_obj_set_width(SH.dock, w);
+}
+
 static void build_dock(void)
 {
     if(!SH.dock) return;
@@ -795,6 +832,7 @@ static void build_dock(void)
         dock_add(a);
     }
     if(!SH.n_dock) ui_label(SH.dock, "Fixe aplicativos pelo menu beleleuOS", U.f_small, TX_DIM);
+    dock_fit();
 }
 
 void shell_dock_refresh(void)
@@ -812,7 +850,7 @@ static void dock_set_hidden(bool hide)
     SH.dock_hidden = hide;
     int32_t off = hide ? dock_h() + S(16) : 0;
     uint32_t ms = ui_anim_ms(140);
-    lv_anim_delete(SH.dock, NULL);
+    lv_anim_delete(SH.dock, anim_dock_ty);   /* so a de esconder; a de largura continua */
     if(ms) {
         lv_anim_t a;
         lv_anim_init(&a);
@@ -1445,7 +1483,7 @@ void shell_build(void)
 
     /* dock */
     SH.dock = ui_box(scr);
-    lv_obj_set_size(SH.dock, U.w - 2 * S(12), dock_h());
+    lv_obj_set_size(SH.dock, 0, dock_h());      /* largura: dock_fit() em build_dock */
     lv_obj_align(SH.dock, LV_ALIGN_BOTTOM_MID, 0, -S(10));
     ui_glass(SH.dock, S(14));
     lv_obj_add_flag(SH.dock, LV_OBJ_FLAG_CLICKABLE | NO_HOVER);
@@ -1499,7 +1537,7 @@ void shell_rebuild(void)
     ui_fonts_pick();
     ui_styles_apply();
     shell_wall_changed();
-    lv_obj_set_size(SH.dock, U.w - 2 * S(12), dock_h());
+    lv_obj_set_height(SH.dock, dock_h());
     if(!U.p.dock_autohide) dock_set_hidden(false);
     else dock_set_hidden(true);
     build_dock();

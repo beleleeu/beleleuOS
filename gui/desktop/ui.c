@@ -486,7 +486,7 @@ static void prefs_defaults(void)
     U.p.icon_size = 1;
     U.p.dock_size = 1;
     U.p.anim_speed = 2;
-    U.p.liquid = true;       /* so vale fora do Ultra leve */
+    U.p.liquid = LIQUID_FULL; /* so vale fora do Ultra leve */
     U.p.scale = 100;
     U.p.perf = PERF_BALANCED;
     U.p.keymap = 1;          /* teclado brasileiro */
@@ -529,7 +529,8 @@ void prefs_load(void)
         else if(!strcmp(k, "icones")) U.p.icon_size = clampi(n, 0, 2);
         else if(!strcmp(k, "dock")) U.p.dock_size = clampi(n, 0, 2);
         else if(!strcmp(k, "dock_auto")) U.p.dock_autohide = n != 0;
-        else if(!strcmp(k, "vidro_liquido")) U.p.liquid = n != 0;
+        else if(!strcmp(k, "vidro")) U.p.liquid = clampi(n, LIQUID_OFF, LIQUID_FULL);
+        else if(!strcmp(k, "vidro_liquido")) U.p.liquid = n ? LIQUID_FULL : LIQUID_OFF; /* chave antiga */
         else if(!strcmp(k, "animacao")) U.p.anim_speed = clampi(n, 0, 3);
         else if(!strcmp(k, "escala")) U.p.scale = (n == 125 || n == 150 || n == 175) ? n : 100;
         else if(!strcmp(k, "desempenho")) { U.p.perf = clampi(n, 0, PERF_N - 1); U.p.perf_chosen = true; }
@@ -570,7 +571,7 @@ void prefs_save(void)
     fprintf(f, "icones=%d\n", U.p.icon_size);
     fprintf(f, "dock=%d\n", U.p.dock_size);
     fprintf(f, "dock_auto=%d\n", U.p.dock_autohide);
-    fprintf(f, "vidro_liquido=%d\n", U.p.liquid);
+    fprintf(f, "vidro=%d\n", U.p.liquid);
     fprintf(f, "animacao=%d\n", U.p.anim_speed);
     fprintf(f, "escala=%d\n", U.p.scale);
     if(U.p.perf_chosen) fprintf(f, "desempenho=%d\n", U.p.perf);

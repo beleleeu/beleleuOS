@@ -36,6 +36,9 @@ typedef struct {
 
 enum { PERF_ULTRA, PERF_BALANCED, PERF_PRETTY, PERF_N };
 enum { WALL_GRADIENT, WALL_SOLID, WALL_IMAGE };
+/* vidro: desligado | so desfoque (fosco, discreto) | completo (liquido: cores
+ * mais vivas, brilho no alto, reflexo e borda clara) */
+enum { LIQUID_OFF, LIQUID_BLUR, LIQUID_FULL };
 
 #define MAX_APPS 16
 
@@ -47,7 +50,7 @@ typedef struct {
     int icon_size;           /* 0 pequeno, 1 medio, 2 grande */
     int dock_size;           /* 0 pequeno, 1 medio, 2 grande */
     bool dock_autohide;
-    bool liquid;             /* vidro liquido: fundo desfocado atras do vidro */
+    int liquid;              /* LIQUID_*: vidro com o fundo desfocado atras */
     int anim_speed;         /* 0 desligada, 1 rapida, 2 normal, 3 lenta */
     int scale;               /* 100, 125, 150 */
     int perf;                /* PERF_* */

@@ -97,7 +97,7 @@ isso apaga o disco**). Reinicie. Em Ajustes/Sobre aparece "Persistencia: ligada"
 
 - **Barra superior**: menu `beleleuOS` (apps, busca, fixar na dock, energia), app ativo,
   rede, notificacoes, relogio, energia.
-- **Dock** embaixo; area de trabalho mostra `~/Desktop` (selecionar, arrastar, abrir,
+- **Dock** embaixo (cresce e encolhe conforme os apps fixados e abertos); area de trabalho mostra `~/Desktop` (selecionar, arrastar, abrir,
   menu do botao direito).
 - **Apps**: Arquivos, Terminal, Bloco de notas, Calculadora, Imagens, Monitor do sistema,
   Tarefas, Ajustes, Sobre este computador.
@@ -109,9 +109,10 @@ isso apaga o disco**). Reinicie. Em Ajustes/Sobre aparece "Persistencia: ligada"
   - *Equilibrado*: transparencia leve e animacoes curtas, sem sombras.
   - *Bonito*: sombras nas janelas e todas as animacoes (2 nucleos e 2 GB ou mais).
   O sistema sugere um modo pela RAM/CPU/video detectados; a escolha manual prevalece.
-- **Vidro liquido** (Ajustes > Aparencia, ligado por padrao, so fora do Ultra leve):
-  barra, dock, menus e janelas mostram o papel de parede desfocado atras deles, com
-  brilho no alto e borda clara. O desfoque e calculado uma vez quando o fundo muda
+- **Vidro** (Ajustes > Aparencia, so fora do Ultra leve): *Desligado*, *So desfoque*
+  (papel de parede desfocado atras de barra, dock, menus e janelas, com tinta lisa) ou
+  *Completo* (padrao: cores mais vivas, brilho no alto, reflexo e borda clara).
+  O desfoque e calculado uma vez quando o fundo muda
   (`gui/desktop/liquid.c`); a cada quadro e so uma copia de pixels. Limites honestos:
   so o papel de parede aparece desfocado (nao as janelas de tras), usa ~4 MB de RAM a
   1366x768 (~8 MB a 1920x1080) e nao faz nada com fundo de cor solida.
