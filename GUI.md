@@ -109,6 +109,12 @@ isso apaga o disco**). Reinicie. Em Ajustes/Sobre aparece "Persistencia: ligada"
   - *Equilibrado*: transparencia leve e animacoes curtas, sem sombras.
   - *Bonito*: sombras nas janelas e todas as animacoes (2 nucleos e 2 GB ou mais).
   O sistema sugere um modo pela RAM/CPU/video detectados; a escolha manual prevalece.
+- **Vidro liquido** (Ajustes > Aparencia, ligado por padrao, so fora do Ultra leve):
+  barra, dock, menus e janelas mostram o papel de parede desfocado atras deles, com
+  brilho no alto e borda clara. O desfoque e calculado uma vez quando o fundo muda
+  (`gui/desktop/liquid.c`); a cada quadro e so uma copia de pixels. Limites honestos:
+  so o papel de parede aparece desfocado (nao as janelas de tras), usa ~4 MB de RAM a
+  1366x768 (~8 MB a 1920x1080) e nao faz nada com fundo de cor solida.
   A tela so e redesenhada onde algo muda; parada, a interface nao gasta CPU.
 
 ### Atalhos

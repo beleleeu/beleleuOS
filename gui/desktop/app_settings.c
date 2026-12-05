@@ -180,6 +180,15 @@ static void wall_suggestions(set_t * s, lv_obj_t * parent)
     if(!shown) ui_text(parent, "Nenhuma imagem em ~/Imagens ou ~/Desktop. Copie uma para lá ou digite o caminho.", true);
 }
 
+static lv_obj_t * switch_row(lv_obj_t * p, const char * text, bool on, lv_event_cb_t cb, void * u);
+
+static void liquid_cb(lv_event_t * e)
+{
+    U.p.liquid = lv_obj_has_state(lv_event_get_current_target(e), LV_STATE_CHECKED);
+    saved();
+    shell_rebuild();
+}
+
 static void build_look(set_t * s, lv_obj_t * c)
 {
     heading(c, "Aparência");
@@ -223,6 +232,13 @@ static void build_look(set_t * s, lv_obj_t * c)
     lv_obj_add_event_cb(s->wall_ta, wall_ta_cb, LV_EVENT_READY, s);
     ui_btn_text(r, NULL, "Usar", true, wall_ta_cb, s);
     wall_suggestions(s, g);
+
+    const char * why = U.p.perf == PERF_ULTRA ? "Desligado no modo Ultra leve (Ajustes > Desempenho)."
+                       : U.p.wallpaper == WALL_SOLID ? "Com fundo de cor sólida não há o que desfocar: use degradê ou imagem."
+                       : "Barra, dock, menus e janelas mostram o papel de parede desfocado atrás deles. "
+                         "Usa cerca de 4 a 8 MB de memória.";
+    g = group_box(c, "Vidro líquido", why);
+    switch_row(g, "Ligar o vidro líquido", U.p.liquid, liquid_cb, s);
 }
 
 /* --------------------------------------------------------- area/dock */

@@ -47,7 +47,8 @@ typedef struct {
     int icon_size;           /* 0 pequeno, 1 medio, 2 grande */
     int dock_size;           /* 0 pequeno, 1 medio, 2 grande */
     bool dock_autohide;
-    int anim_speed;          /* 0 desligada, 1 rapida, 2 normal, 3 lenta */
+    bool liquid;             /* vidro liquido: fundo desfocado atras do vidro */
+    int anim_speed;         /* 0 desligada, 1 rapida, 2 normal, 3 lenta */
     int scale;               /* 100, 125, 150 */
     int perf;                /* PERF_* */
     bool perf_chosen;        /* usuario escolheu (senao segue a sugestao) */
@@ -144,6 +145,12 @@ int32_t S(int32_t v);                     /* escala de tamanhos */
 uint32_t ui_anim_ms(uint32_t base);       /* 0 se animacao desligada */
 bool ui_glass_on(void);                   /* transparencia (modo != ultra) */
 bool ui_shadow_on(void);
+/* vidro liquido (liquid.c): papel de parede desfocado e pre-calculado uma vez,
+ * desenhado atras de barra, dock, menus e janelas. So a imagem do fundo e
+ * desfocada (nao as janelas de tras): custa uma copia de pixels por quadro. */
+bool ui_liquid_on(void);
+void ui_liquid_update(const lv_image_dsc_t * wall); /* chamado ao trocar o fundo */
+void ui_liquid_attach(lv_obj_t * o, bool panel);
 
 #define C(hex) lv_color_hex(hex)
 #define NO_HOVER LV_OBJ_FLAG_USER_1        /* clicavel sem mao no cursor */

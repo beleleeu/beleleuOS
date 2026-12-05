@@ -98,6 +98,11 @@ uint32_t * img_decode(const char * path, int32_t * w, int32_t * h, char * err, s
         }
     }
     lv_image_decoder_close(&d);
+    /* Os pixels ja foram copiados: tira o arquivo do cache do LVGL. Senao a
+     * imagem decodificada inteira fica ocupando RAM a toa e, na 2a vez que o
+     * mesmo arquivo e aberto (ex.: reaplicar o papel de parede), o cache
+     * devolvia pixels errados (fundo de cor lisa) - visto na previa. */
+    lv_image_cache_drop(src);
     if(!ok) {
         free(out);
         snprintf(err, errn, "Não foi possível decodificar a imagem.");

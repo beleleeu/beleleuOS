@@ -198,6 +198,7 @@ void shell_wall_changed(void)
         lv_obj_add_flag(U.wall, LV_OBJ_FLAG_HIDDEN);
         lv_image_set_src(U.wall, NULL);
     }
+    ui_liquid_update(SH.wall_dsc);   /* refaz o desfoque do vidro liquido (ou o libera) */
     img_dsc_free(old);
     lv_obj_invalidate(U.scr);
 }

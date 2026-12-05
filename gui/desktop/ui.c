@@ -152,7 +152,10 @@ void ui_styles_apply(void)
     lv_style_set_bg_opa(&st_root, LV_OPA_COVER);
 
     lv_style_set_bg_color(&st_glass, C(t->glass));
-    lv_style_set_bg_opa(&st_glass, glass ? t->glass_opa : LV_OPA_COVER);
+    /* com vidro liquido o fundo fica opaco aqui (o LVGL nao redesenha o que esta
+     * atras e a sombra nao passa por baixo) e liquid.c pinta por cima o papel de
+     * parede desfocado + a tinta translucida */
+    lv_style_set_bg_opa(&st_glass, glass && !ui_liquid_on() ? t->glass_opa : LV_OPA_COVER);
     lv_style_set_border_color(&st_glass, C(t->edge));
     lv_style_set_border_width(&st_glass, 1);
 
@@ -274,12 +277,14 @@ void ui_glass(lv_obj_t * o, int32_t radius)
 {
     lv_obj_add_style(o, &st_glass, 0);
     lv_obj_set_style_radius(o, radius, 0);
+    ui_liquid_attach(o, false);
 }
 
 void ui_panel(lv_obj_t * o, int32_t radius)
 {
     lv_obj_add_style(o, &st_panel, 0);
     lv_obj_set_style_radius(o, radius, 0);
+    ui_liquid_attach(o, true);
 }
 
 lv_obj_t * ui_label(lv_obj_t * parent, const char * txt, const lv_font_t * f, int role)
@@ -481,6 +486,7 @@ static void prefs_defaults(void)
     U.p.icon_size = 1;
     U.p.dock_size = 1;
     U.p.anim_speed = 2;
+    U.p.liquid = true;       /* so vale fora do Ultra leve */
     U.p.scale = 100;
     U.p.perf = PERF_BALANCED;
     U.p.keymap = 1;          /* teclado brasileiro */
@@ -523,6 +529,7 @@ void prefs_load(void)
         else if(!strcmp(k, "icones")) U.p.icon_size = clampi(n, 0, 2);
         else if(!strcmp(k, "dock")) U.p.dock_size = clampi(n, 0, 2);
         else if(!strcmp(k, "dock_auto")) U.p.dock_autohide = n != 0;
+        else if(!strcmp(k, "vidro_liquido")) U.p.liquid = n != 0;
         else if(!strcmp(k, "animacao")) U.p.anim_speed = clampi(n, 0, 3);
         else if(!strcmp(k, "escala")) U.p.scale = (n == 125 || n == 150 || n == 175) ? n : 100;
         else if(!strcmp(k, "desempenho")) { U.p.perf = clampi(n, 0, PERF_N - 1); U.p.perf_chosen = true; }
@@ -563,6 +570,7 @@ void prefs_save(void)
     fprintf(f, "icones=%d\n", U.p.icon_size);
     fprintf(f, "dock=%d\n", U.p.dock_size);
     fprintf(f, "dock_auto=%d\n", U.p.dock_autohide);
+    fprintf(f, "vidro_liquido=%d\n", U.p.liquid);
     fprintf(f, "animacao=%d\n", U.p.anim_speed);
     fprintf(f, "escala=%d\n", U.p.scale);
     if(U.p.perf_chosen) fprintf(f, "desempenho=%d\n", U.p.perf);
