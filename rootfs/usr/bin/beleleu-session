@@ -6,7 +6,7 @@
 # Desligar a GUI: parametro de kernel "beleleu.gui=0" (entrada de
 # recuperacao do GRUB) ou criar /etc/beleleu/nogui.
 
-export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH=/opt/bin:/bin:/sbin:/usr/bin:/usr/sbin
 LOG=/var/log/beleleu-gui.log
 FAILS=/run/beleleu-gui.fails
 OFF=/run/beleleu-gui.off

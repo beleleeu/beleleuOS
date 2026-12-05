@@ -1,0 +1,10 @@
+# Catalogo da Loja no beleleuOS (Debian). Colunas (TAB):
+# nome versao bytes sha256 categoria comando titulo descricao
+# Como cada um e instalado: /usr/lib/beleleu/beleleu-pkg
+firefox	Debian	0	-	Internet	app:firefox	Firefox	Navegador da Mozilla (Firefox ESR do Debian), em português
+chromium	Debian	0	-	Internet	app:chromium	Chromium	Navegador de código aberto que é a base do Google Chrome
+discord	oficial	0	-	Internet	app:discord	Discord	Chat de voz, vídeo e texto. Baixado do site oficial (discord.com)
+spotify	oficial	0	-	Midia	app:spotify	Spotify	Música e podcasts, do repositório oficial do Spotify (precisa de conta)
+vlc	Debian	0	-	Midia	app:vlc	VLC	Toca praticamente qualquer vídeo ou áudio, sem instalar codecs
+gimp	Debian	0	-	Midia	app:gimp	GIMP	Editor de imagens e fotos, com camadas e filtros
+office	Debian	0	-	Sistema	app:office	LibreOffice	Textos, planilhas e apresentações (abre arquivos do Word e do Excel)

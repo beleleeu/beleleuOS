@@ -1,0 +1,3 @@
+# Executado pelo labwc depois de ler a configuracao (beleleuOS).
+# A area de trabalho do beleleuOS (barra, dock, apps internos):
+/usr/bin/beleleu-desktop-loop >"${XDG_RUNTIME_DIR:-/tmp}/beleleu-gui.log" 2>&1 &

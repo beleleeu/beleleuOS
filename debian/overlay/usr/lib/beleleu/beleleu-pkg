@@ -1,0 +1,134 @@
+#!/bin/sh
+# beleleu-pkg - parte "root" da Loja do beleleuOS (Debian)
+#
+# Roda via sudo SEM senha (/etc/sudoers.d/beleleu-loja), entao so aceita uma
+# lista fixa de apps e operacoes; nenhum argumento vira nome de pacote,
+# caminho ou URL.
+#
+#   beleleu-pkg install ID     instala (apt, .deb oficial ou repositorio oficial)
+#   beleleu-pkg remove ID      remove
+#   beleleu-pkg refresh        apt-get update
+#   beleleu-pkg main ID        imprime o pacote que indica "instalado" (sem root)
+#
+# IDs: firefox chromium discord spotify vlc gimp office
+
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export DEBIAN_FRONTEND=noninteractive
+
+# chave do repositorio do Spotify (trocou varias vezes; conferir em
+# https://www.spotify.com/br/download/linux/ antes de mudar)
+SPOTIFY_KEY_ID=5384CE82BA52C83A
+DISCORD_URL="https://discord.com/api/download?platform=linux&format=deb"
+
+op=${1:-}
+id=${2:-}
+
+die() { echo "Erro: $*"; exit 1; }
+
+# pacotes de cada app; o primeiro e o que conta como "instalado"
+pkgs_of() {
+    case "$1" in
+        firefox)  echo "firefox-esr firefox-esr-l10n-pt-br" ;;
+        chromium) echo "chromium chromium-l10n" ;;
+        discord)  echo "discord" ;;
+        spotify)  echo "spotify-client" ;;
+        vlc)      echo "vlc" ;;
+        gimp)     echo "gimp" ;;
+        office)   echo "libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 libreoffice-l10n-pt-br" ;;
+        *)        return 1 ;;
+    esac
+}
+
+apt_q() {
+    apt-get -y -q -o DPkg::Lock::Timeout=120 -o Dpkg::Use-Pty=0 \
+        -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"
+}
+
+need_root() { [ "$(id -u)" = 0 ] || die "precisa de root (a Loja chama com sudo)"; }
+
+warn_live() {
+    # sistema "live" sem disco de persistencia: o que se instala fica na RAM
+    if [ -d /run/live ] && ! grep -qw persistence /proc/cmdline; then
+        echo "Aviso: sem disco de persistência, o programa some ao desligar e ocupa RAM."
+    fi
+}
+
+setup_spotify() {
+    [ -s /etc/apt/keyrings/spotify.gpg ] && [ -s /etc/apt/sources.list.d/spotify.list ] && return 0
+    echo "Configurando o repositório oficial do Spotify..."
+    tmp=$(mktemp -d) || die "mktemp"
+    trap 'rm -rf "$tmp"' EXIT
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp/key" \
+        "https://download.spotify.com/debian/pubkey_${SPOTIFY_KEY_ID}.gpg" \
+        || die "não deu para baixar a chave do Spotify (sem internet?)"
+    # so aceita se a impressao digital terminar no ID esperado
+    GNUPGHOME="$tmp/gnupg" gpg --batch --quiet --show-keys --with-colons "$tmp/key" 2>/dev/null \
+        | awk -F: '$1 == "fpr" { print $10 }' | grep -qi "${SPOTIFY_KEY_ID}\$" \
+        || die "a chave baixada do Spotify não é a esperada (${SPOTIFY_KEY_ID})"
+    install -d -m 0755 /etc/apt/keyrings
+    if grep -q "BEGIN PGP" "$tmp/key"; then
+        GNUPGHOME="$tmp/gnupg" gpg --batch --yes --dearmor -o /etc/apt/keyrings/spotify.gpg "$tmp/key" || die "gpg --dearmor"
+    else
+        install -m 0644 "$tmp/key" /etc/apt/keyrings/spotify.gpg
+    fi
+    chmod 0644 /etc/apt/keyrings/spotify.gpg
+    echo "deb [signed-by=/etc/apt/keyrings/spotify.gpg] https://repository.spotify.com stable non-free" \
+        > /etc/apt/sources.list.d/spotify.list
+}
+
+install_discord() {
+    echo "Baixando o Discord do site oficial..."
+    d=/var/cache/beleleu
+    install -d -m 0755 "$d"
+    rm -f "$d/discord.deb"
+    curl -fL --proto '=https' --tlsv1.2 --retry 2 -o "$d/discord.deb" "$DISCORD_URL" 2>&1 \
+        | tr '\r' '\n' | grep -E '^ *[0-9]+ ' | awk 'NR % 20 == 1 { print "Baixando o Discord... " $1 "%" }'
+    [ -s "$d/discord.deb" ] || die "o download do Discord falhou (sem internet?)"
+    [ "$(dpkg-deb -f "$d/discord.deb" Package 2>/dev/null)" = discord ] \
+        || die "o arquivo baixado não é o pacote do Discord"
+    echo "Instalando o Discord e o que ele precisa..."
+    apt_q install "$d/discord.deb" || die "apt não conseguiu instalar o Discord"
+    rm -f "$d/discord.deb"
+}
+
+case "$op" in
+    main)
+        p=$(pkgs_of "$id") || die "app desconhecido: $id"
+        echo "${p%% *}"
+        ;;
+    refresh)
+        need_root
+        echo "Atualizando as listas do Debian..."
+        apt_q update
+        ;;
+    install)
+        need_root
+        p=$(pkgs_of "$id") || die "app desconhecido: $id"
+        warn_live
+        [ "$id" = spotify ] && setup_spotify
+        echo "Atualizando as listas..."
+        apt_q update >/dev/null 2>&1 || echo "Aviso: apt-get update falhou; tentando com as listas que já existem."
+        if [ "$id" = discord ]; then
+            install_discord
+        else
+            echo "Instalando $p..."
+            # shellcheck disable=SC2086
+            apt_q install $p || die "apt não conseguiu instalar $id"
+        fi
+        echo "Pronto."
+        ;;
+    remove)
+        need_root
+        p=$(pkgs_of "$id") || die "app desconhecido: $id"
+        echo "Removendo..."
+        # shellcheck disable=SC2086
+        apt_q remove $p || die "apt não conseguiu remover $id"
+        apt_q autoremove >/dev/null 2>&1 || true
+        echo "Pronto."
+        ;;
+    *)
+        echo "uso: beleleu-pkg install|remove ID | refresh | main ID"
+        exit 2
+        ;;
+esac

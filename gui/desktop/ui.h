@@ -40,7 +40,7 @@ enum { WALL_GRADIENT, WALL_SOLID, WALL_IMAGE };
  * mais vivas, brilho no alto, reflexo e borda clara) */
 enum { LIQUID_OFF, LIQUID_BLUR, LIQUID_FULL };
 
-#define MAX_APPS 16
+#define MAX_APPS 32
 
 typedef struct {
     int theme;
@@ -50,6 +50,8 @@ typedef struct {
     int icon_size;           /* 0 pequeno, 1 medio, 2 grande */
     int dock_size;           /* 0 pequeno, 1 medio, 2 grande */
     bool dock_autohide;
+    int dock_mag;            /* ampliacao ao passar o mouse: 0 nao, 1 sutil, 2 forte */
+    int glass_opa;           /* opacidade do vidro em % (40..100) */
     int liquid;              /* LIQUID_*: vidro com o fundo desfocado atras */
     int anim_speed;         /* 0 desligada, 1 rapida, 2 normal, 3 lenta */
     int scale;               /* 100, 125, 150 */
@@ -83,12 +85,42 @@ typedef struct {
     int32_t w, h;            /* tamanho inicial (escala 1366) */
     bool multi;              /* varias janelas */
     bool in_menu;
+    uint32_t c1, c2;         /* degrade do icone (de cima para baixo) */
+    /* apps externos (Firefox, Discord...): build == NULL */
+    const char * exec;       /* comando para abrir; NULL = so janela vista (nao da para abrir) */
+    const char * wl_ids;     /* app_id das janelas Wayland, separados por '|' */
 } app_t;
 
-extern const app_t ui_apps[];
-extern const int ui_n_apps;
+extern app_t ui_apps[];      /* internos + externos instalados (ui_apps_init) */
+extern int ui_n_apps;
+void ui_apps_init(void);     /* apps_ext.c: monta a lista (chamada por prefs_load) */
+bool ui_apps_rescan(void);           /* acha apps recem-instalados; true = entrou algum */
+/* icone/cores de um app do catalogo, instalado ou nao (para a Loja) */
+bool ui_ext_catalog(const char * id, const char ** name, const char ** icon, uint32_t * c1, uint32_t * c2);
 int ui_app_index(const char * id);
 void ui_open_app(const char * id, const char * arg);   /* abre ou traz para frente */
+
+/* ---- apps externos (apps_ext.c) ----
+ * As janelas deles vem do compositor (labwc) pelo protocolo
+ * wlr-foreign-toplevel; sem ele (DRM puro) so da para abrir. */
+static inline bool ui_app_external(int app) { return app >= 0 && app < ui_n_apps && !ui_apps[app].build; }
+int ui_ext_windows(int app);           /* quantas janelas abertas */
+bool ui_ext_active(int app);           /* alguma em foco */
+bool ui_ext_all_minimized(int app);
+void ui_ext_launch(int app);
+void ui_ext_click(int app, bool toggle); /* foca (toggle: ou minimiza se em foco) ou abre */
+void ui_ext_close(int app);            /* pede para fechar todas as janelas */
+const char * ui_ext_active_name(void); /* nome do app externo em foco ou NULL */
+
+/* chamadas pelo backend Wayland (wl.c) */
+typedef struct {
+    void (*activate)(void * h);
+    void (*minimize)(void * h);
+    void (*close)(void * h);
+} ui_xw_ops_t;
+void ui_xw_set_ops(const ui_xw_ops_t * ops);
+void ui_xw_update(void * h, const char * app_id, const char * title, bool active, bool minimized);
+void ui_xw_closed(void * h);
 
 /* ------------------------------------------------------- estado global */
 
@@ -118,6 +150,10 @@ typedef struct {
     /* lista de modos da placa (preenchida por main.c) */
     char modes[24][16];
     int n_modes;
+
+    /* rodando dentro do labwc (Debian): sem DRM proprio, o usuario ja
+     * entrou pelo sistema e "Encerrar sessao" fecha o labwc */
+    bool wayland;
 } ui_t;
 
 extern ui_t U;
@@ -160,6 +196,9 @@ void ui_liquid_attach(lv_obj_t * o, bool panel);
 #define TEXT_CURSOR LV_OBJ_FLAG_USER_2     /* (reservado) */
 
 lv_obj_t * ui_box(lv_obj_t * parent);
+/* icone de app: quadrado arredondado com degrade e o simbolo em branco */
+lv_obj_t * ui_app_tile(lv_obj_t * parent, int app, int32_t size);
+lv_obj_t * ui_icon_tile(lv_obj_t * parent, const char * icon, uint32_t c1, uint32_t c2, int32_t size);
 void ui_glass(lv_obj_t * o, int32_t radius);
 void ui_panel(lv_obj_t * o, int32_t radius);       /* fundo de janela */
 enum { TX_NORMAL, TX_DIM, TX_ACCENT, TX_DANGER };
@@ -273,7 +312,9 @@ void shell_desktop_refresh(void);
 void shell_toggle_menu(void);
 void shell_pointer_moved(int32_t x, int32_t y);   /* auto-ocultar a dock */
 int32_t shell_top_h(void);
+void control_center_open(void);      /* control.c */
 int32_t shell_bottom_reserved(void);
+void labwc_sync_margins(void);       /* Wayland: <margin> do labwc = barra + dock */
 void shell_exit_session(void);       /* volta para a tela de entrada */
 void shell_wall_changed(void);
 void shell_set_keyboard_desktop(void);
@@ -295,6 +336,13 @@ bool ui_key_hook(uint32_t lv_key, const char * utf8, int mods, int linux_code);
 void input_init(void);
 int input_fds(int * fds, int max);
 void input_process(void);
+/* Wayland (wl.c): teclado/mouse chegam do compositor em vez do /dev/input */
+void input_use_wayland(void);                 /* antes de input_init */
+void input_feed_key(int code, int value);     /* codigo evdev; 1 aperta, 2 repete, 0 solta */
+void input_feed_motion(int32_t x, int32_t y);
+void input_feed_button(int code, bool down);  /* BTN_LEFT / BTN_RIGHT */
+void input_feed_wheel(int steps);             /* + = rolar para cima */
+void input_feed_leave(bool keyboard);         /* perdeu o foco: solta o que estava apertado */
 void input_set_keymap(int km);
 int input_mods(void);                      /* MOD_* pressionados agora */
 int input_last_code(void);                 /* codigo linux da ultima tecla (F1, PgUp...) */
@@ -309,6 +357,7 @@ void app_calc(ui_win_t * w, const char * arg);
 void app_notes(ui_win_t * w, const char * arg);
 void app_viewer(ui_win_t * w, const char * arg);
 void app_about(ui_win_t * w, const char * arg);
+void app_store(ui_win_t * w, const char * arg);
 
 /* terminal: descritores para o loop principal */
 int term_fds(int * fds, int max);

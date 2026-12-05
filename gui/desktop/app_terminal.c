@@ -568,17 +568,28 @@ static bool spawn(term_t * t, const char * dir)
         if(getuid() == 0 && U.uid > 0) {
             if(setgid((gid_t)U.gid) != 0 || setuid((uid_t)U.uid) != 0) _exit(126);
         }
+        /* "run:comando" (vem da Loja): roda o programa na pasta pessoal e,
+         * quando ele termina, deixa um shell aberto na mesma janela */
+        const char * run = (dir && !strncmp(dir, "run:", 4)) ? dir + 4 : NULL;
+        if(run) dir = NULL;
         if(!dir || chdir(dir) != 0) if(chdir(U.home) != 0 && chdir("/") != 0) {}
         setenv("TERM", "vt102", 1);
         setenv("HOME", U.home, 1);
         setenv("USER", U.user, 1);
         setenv("LOGNAME", U.user, 1);
         setenv("SHELL", shell, 1);
-        if(!getenv("PATH")) setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1);
+        setenv("PATH", "/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
         signal(SIGCHLD, SIG_DFL);
         signal(SIGPIPE, SIG_DFL);
         signal(SIGINT, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
+        if(run) {
+            char cmd[256];
+            snprintf(cmd, sizeof cmd, "%s; echo; echo '[programa terminou - este terminal continua aberto]'; exec %s -l",
+                     run, shell);
+            execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+            _exit(127);
+        }
         execl(shell, "-sh", (char *)NULL);
         execl("/bin/sh", "-sh", (char *)NULL);
         _exit(127);
@@ -649,7 +660,8 @@ void app_terminal(ui_win_t * w, const char * arg)
     for(const char * p = m; *p; p++) feed(t, (unsigned char)*p);
 #endif
     char title[160];
-    snprintf(title, sizeof title, "Terminal — %s", U.user[0] ? U.user : "beleleu");
+    if(arg && !strncmp(arg, "run:", 4)) snprintf(title, sizeof title, "Terminal — %s", arg + 4);
+    else snprintf(title, sizeof title, "Terminal — %s", U.user[0] ? U.user : "beleleu");
     wm_set_title(w, title);
     render(t);
 }

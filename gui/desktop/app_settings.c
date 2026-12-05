@@ -188,6 +188,14 @@ static void set_liquid(set_t * s, int v)
     refresh(s, SEC_LOOK);
 }
 
+static void set_glass_opa(set_t * s, int v)
+{
+    U.p.glass_opa = v;
+    saved();
+    shell_rebuild();
+    refresh(s, SEC_LOOK);
+}
+
 static void build_look(set_t * s, lv_obj_t * c)
 {
     heading(c, "Aparência");
@@ -243,6 +251,10 @@ static void build_look(set_t * s, lv_obj_t * c)
     static const char * const lq[] = { "Desligado", "Só desfoque", "Completo" };
     static const int lqv[] = { LIQUID_OFF, LIQUID_BLUR, LIQUID_FULL };
     pills(g, s, lq, lqv, 3, U.p.liquid, set_liquid);
+    g = group_box(c, "Transparência da barra, dock e menus", "Mais opaco deixa o texto mais legível sobre fundos com muitas cores.");
+    static const char * const op[] = { "Mais transparente", "Padrão", "Mais opaco" };
+    static const int opv[] = { 55, 80, 100 };
+    pills(g, s, op, opv, 3, U.p.glass_opa, set_glass_opa);
 }
 
 /* --------------------------------------------------------- area/dock */
@@ -250,6 +262,7 @@ static void build_look(set_t * s, lv_obj_t * c)
 static void set_icons(set_t * s, int v) { U.p.icon_size = v; saved(); shell_rebuild(); LV_UNUSED(s); }
 static void set_dock(set_t * s, int v) { U.p.dock_size = v; saved(); shell_rebuild(); LV_UNUSED(s); }
 static void set_anim(set_t * s, int v) { U.p.anim_speed = v; saved(); LV_UNUSED(s); }
+static void set_mag(set_t * s, int v) { U.p.dock_mag = v; saved(); LV_UNUSED(s); }
 
 static void autohide_cb(lv_event_t * e)
 {
@@ -277,11 +290,15 @@ static void build_desk(set_t * s, lv_obj_t * c)
     pills(g, s, sz, NULL, 3, U.p.dock_size, set_dock);
     switch_row(g, "Esconder a dock automaticamente (aparece ao levar o mouse até a borda de baixo)",
                U.p.dock_autohide, autohide_cb, s);
+    g = group_box(c, "Ampliar ícones ao passar o mouse",
+                  U.p.perf == PERF_ULTRA ? "O modo Ultra leve desliga a ampliação." : NULL);
+    static const char * const mg[] = { "Desligado", "Suave", "Forte" };
+    pills(g, s, mg, NULL, 3, U.p.dock_mag, set_mag);
     g = group_box(c, "Velocidade das animações",
                   U.p.perf == PERF_ULTRA ? "O modo Ultra leve desliga todas as animações." : NULL);
     static const char * const an[] = { "Desligadas", "Rápidas", "Normais", "Lentas" };
     pills(g, s, an, NULL, 4, U.p.anim_speed, set_anim);
-    g = group_box(c, "Aplicativos na dock", "Use o botão direito num ícone da dock ou \"Fixar\" no menu para escolher.");
+    g = group_box(c, "Aplicativos na dock", "Use o botão direito num ícone da dock ou do menu para fixar ou tirar.");
     LV_UNUSED(g);
 }
 
@@ -373,7 +390,9 @@ static void build_screen(set_t * s, lv_obj_t * c)
         lv_obj_set_user_data(b, U.modes[i]);
         if(!strcmp(U.modes[i], U.p.mode)) lv_obj_add_state(b, LV_STATE_CHECKED);
     }
-    if(!U.n_modes) ui_text(g, "A placa de vídeo não informou outros modos.", true);
+    if(!U.n_modes)
+        ui_text(g, U.wayland ? "A resolução é a do monitor, escolhida pelo labwc."
+                             : "A placa de vídeo não informou outros modos.", true);
 
     g = group_box(c, "Escala da interface", "Aumenta textos, botões e janelas.");
     static const char * const sn[] = { "100%", "125%", "150%", "175%" };

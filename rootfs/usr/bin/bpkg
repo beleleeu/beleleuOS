@@ -1,0 +1,240 @@
+#!/bin/sh
+# bpkg - gerenciador de pacotes do beleleuOS (so BusyBox: wget, tar, sha256sum)
+#
+#   bpkg update              baixa a lista de pacotes do repositorio
+#   bpkg list [-i]           lista tudo (-i: so os instalados)
+#   bpkg search TEXTO        procura por nome ou descricao
+#   bpkg info PACOTE         detalhes de um pacote
+#   bpkg install PACOTE...   baixa, confere o sha256 e instala
+#   bpkg remove PACOTE...    desinstala
+#   bpkg upgrade             atualiza todos os instalados que tiverem versao nova
+#
+# Repositorio: REPO em /etc/bpkg.conf (padrao: o GitHub do beleleuOS).
+# Indice: uma linha por pacote, separada por TAB:
+#   nome versao bytes sha256 categoria comando titulo descricao
+# Pacote: repo/pkgs/NOME-VERSAO.tar.gz com bin/, share/ e LICENSE; vai para
+# /opt/apps/NOME e cada bin/* ganha um atalho em /opt/bin (que esta no PATH).
+# /opt fica no disco de persistencia (BELELEU_DATA), quando existe.
+
+REPO="https://raw.githubusercontent.com/beleleeu/beleleuOS/main/repo"
+[ -f /etc/bpkg.conf ] && . /etc/bpkg.conf
+[ -n "$BPKG_REPO" ] && REPO=$BPKG_REPO
+OPT=${BPKG_ROOT:-/opt}
+APPS="$OPT/apps"
+BIN="$OPT/bin"
+DB="$OPT/bpkg"
+INDEX="$DB/index"
+TAB=$(printf '\t')
+
+die() { echo "bpkg: $*" >&2; exit 1; }
+
+need_write() {
+    mkdir -p "$APPS" "$BIN" "$DB" 2>/dev/null
+    [ -w "$APPS" ] && [ -w "$BIN" ] && [ -w "$DB" ] ||
+        die "sem permissao para escrever em $OPT (rode como root ou como o usuario da sessao)"
+}
+
+need_index() {
+    [ -s "$INDEX" ] || die "lista de pacotes vazia - rode: bpkg update"
+}
+
+# linha do indice de um pacote (vazio se nao existe)
+line_of() {
+    awk -F"$TAB" -v n="$1" '$1 == n { print; exit }' "$INDEX"
+}
+
+field() { # linha numero
+    printf '%s\n' "$1" | cut -f"$2"
+}
+
+installed_ver() {
+    [ -f "$APPS/$1/.version" ] && cat "$APPS/$1/.version"
+}
+
+human() {
+    awk -v b="$1" 'BEGIN { if (b >= 1048576) printf "%.1f MB", b / 1048576;
+                           else printf "%d KB", (b + 1023) / 1024 }'
+}
+
+fetch() { # url destino
+    rm -f "$2"
+    if ! wget -q -T 20 -O "$2" "$1"; then
+        rm -f "$2"
+        return 1
+    fi
+}
+
+cmd_update() {
+    need_write
+    echo "Baixando a lista de pacotes..."
+    fetch "$REPO/index" "$INDEX.new" ||
+        die "nao consegui baixar $REPO/index (sem internet? confira com: ping -c1 1.1.1.1)"
+    # confere o formato antes de trocar a lista atual
+    bad=$(awk -F"$TAB" 'NF != 8 && $0 !~ /^#/ && $0 != "" { c++ } END { print c + 0 }' "$INDEX.new")
+    n=$(awk -F"$TAB" '!/^#/ && NF == 8 { c++ } END { print c + 0 }' "$INDEX.new")
+    if [ "$n" -eq 0 ] || [ "$bad" -gt 0 ]; then
+        rm -f "$INDEX.new"
+        die "a lista baixada esta corrompida (resposta inesperada do servidor)"
+    fi
+    grep -v '^#' "$INDEX.new" | awk -F"$TAB" 'NF == 8' > "$INDEX"
+    rm -f "$INDEX.new"
+    echo "$n pacotes disponiveis."
+    up=$(cmd_outdated | wc -l)
+    [ "$up" -gt 0 ] && echo "$up com versao nova: bpkg upgrade"
+    return 0
+}
+
+cmd_outdated() {
+    [ -s "$INDEX" ] || return 0
+    for d in "$APPS"/*/; do
+        [ -f "$d.version" ] || continue
+        name=$(basename "$d")
+        l=$(line_of "$name")
+        [ -n "$l" ] || continue
+        [ "$(field "$l" 2)" != "$(cat "$d.version")" ] && echo "$name"
+    done
+}
+
+cmd_list() {
+    need_index
+    only=0; [ "$1" = "-i" ] && only=1
+    while IFS="$TAB" read -r name ver size sum cat run title desc; do
+        iv=$(installed_ver "$name")
+        if [ -n "$iv" ]; then mark="[instalado $iv]"; else
+            [ $only = 1 ] && continue
+            mark=""
+        fi
+        printf '%-16s %-8s %-9s %s %s\n' "$name" "$ver" "$(human "$size")" "$desc" "$mark"
+    done < "$INDEX"
+}
+
+cmd_search() {
+    [ -n "$1" ] || die "uso: bpkg search TEXTO"
+    need_index
+    q=$(printf '%s' "$*" | tr 'A-Z' 'a-z')
+    found=0
+    while IFS="$TAB" read -r name ver size sum cat run title desc; do
+        hay=$(printf '%s %s %s %s' "$name" "$title" "$desc" "$cat" | tr 'A-Z' 'a-z')
+        case "$hay" in *"$q"*) ;; *) continue ;; esac
+        found=1
+        iv=$(installed_ver "$name")
+        printf '%-16s %s%s\n' "$name" "$desc" "${iv:+  [instalado]}"
+    done < "$INDEX"
+    [ $found = 1 ] || echo "Nada encontrado para \"$*\"."
+}
+
+cmd_info() {
+    [ -n "$1" ] || die "uso: bpkg info PACOTE"
+    need_index
+    l=$(line_of "$1")
+    [ -n "$l" ] || die "pacote '$1' nao existe (bpkg search ...)"
+    iv=$(installed_ver "$1")
+    echo "Nome:       $(field "$l" 7) ($1)"
+    echo "Versao:     $(field "$l" 2)${iv:+  (instalada: $iv)}"
+    echo "Tamanho:    $(human "$(field "$l" 3)")"
+    echo "Categoria:  $(field "$l" 5)"
+    echo "Comando:    $(field "$l" 6)"
+    echo "Descricao:  $(field "$l" 8)"
+}
+
+install_one() {
+    name=$1
+    l=$(line_of "$name")
+    [ -n "$l" ] || { echo "bpkg: pacote '$name' nao existe" >&2; return 1; }
+    ver=$(field "$l" 2); size=$(field "$l" 3); sum=$(field "$l" 4)
+    iv=$(installed_ver "$name")
+    if [ "$iv" = "$ver" ]; then echo "$name $ver ja esta instalado."; return 0; fi
+
+    tmp="$DB/tmp.$$"
+    rm -rf "$tmp"; mkdir -p "$tmp"
+    echo "Baixando $name $ver ($(human "$size"))..."
+    if ! fetch "$REPO/pkgs/$name-$ver.tar.gz" "$tmp/p.tar.gz"; then
+        rm -rf "$tmp"; echo "bpkg: falha ao baixar $name" >&2; return 1
+    fi
+    got=$(sha256sum "$tmp/p.tar.gz" | cut -d' ' -f1)
+    if [ "$got" != "$sum" ]; then
+        rm -rf "$tmp"
+        echo "bpkg: $name: arquivo baixado nao confere (sha256). Rode bpkg update e tente de novo." >&2
+        return 1
+    fi
+    echo "Instalando $name..."
+    mkdir -p "$tmp/root"
+    if ! tar -xzf "$tmp/p.tar.gz" -C "$tmp/root"; then
+        rm -rf "$tmp"; echo "bpkg: $name: pacote corrompido" >&2; return 1
+    fi
+    # nada de caminhos absolutos ou ../ dentro do pacote
+    if tar -tzf "$tmp/p.tar.gz" | grep -q -e '^/' -e '\.\./' -e '^\.\.$'; then
+        rm -rf "$tmp"; echo "bpkg: $name: pacote com caminhos invalidos, recusado" >&2; return 1
+    fi
+    [ -n "$iv" ] && remove_files "$name"
+    rm -rf "$APPS/$name"
+    mv "$tmp/root" "$APPS/$name"
+    rm -rf "$tmp"
+    chmod -R u+rwX,go+rX "$APPS/$name"
+    [ -d "$APPS/$name/bin" ] && chmod 0755 "$APPS/$name"/bin/* 2>/dev/null
+    printf '%s\n' "$ver" > "$APPS/$name/.version"
+    if [ -d "$APPS/$name/bin" ]; then
+        for f in "$APPS/$name"/bin/*; do
+            [ -f "$f" ] || continue
+            ln -sf "$f" "$BIN/$(basename "$f")"
+        done
+    fi
+    echo "Pronto: $name $ver. Para usar: $(field "$l" 6)"
+}
+
+remove_files() { # tira os atalhos de /opt/bin que apontam para o pacote
+    for f in "$BIN"/*; do
+        [ -L "$f" ] || continue
+        case "$(readlink "$f")" in "$APPS/$1/"*) rm -f "$f" ;; esac
+    done
+}
+
+cmd_install() {
+    [ -n "$1" ] || die "uso: bpkg install PACOTE..."
+    need_write
+    need_index
+    rc=0
+    for p in "$@"; do install_one "$p" || rc=1; done
+    return $rc
+}
+
+cmd_remove() {
+    [ -n "$1" ] || die "uso: bpkg remove PACOTE..."
+    need_write
+    rc=0
+    for p in "$@"; do
+        case "$p" in */*|.*|"") echo "bpkg: nome invalido: $p" >&2; rc=1; continue ;; esac
+        if [ ! -f "$APPS/$p/.version" ]; then
+            echo "bpkg: $p nao esta instalado" >&2; rc=1; continue
+        fi
+        remove_files "$p"
+        rm -rf "$APPS/$p"
+        echo "Removido: $p"
+    done
+    return $rc
+}
+
+cmd_upgrade() {
+    need_write
+    need_index
+    list=$(cmd_outdated)
+    [ -n "$list" ] || { echo "Tudo atualizado."; return 0; }
+    rc=0
+    for p in $list; do install_one "$p" || rc=1; done
+    return $rc
+}
+
+case "$1" in
+    update)          cmd_update ;;
+    list|ls)         shift; cmd_list "$@" ;;
+    search|find)     shift; cmd_search "$@" ;;
+    info|show)       shift; cmd_info "$@" ;;
+    install|add|i)   shift; cmd_install "$@" ;;
+    remove|rm|del)   shift; cmd_remove "$@" ;;
+    upgrade)         cmd_upgrade ;;
+    outdated)        cmd_outdated ;;
+    *)
+        sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+        [ -n "$1" ] && [ "$1" != help ] && [ "$1" != -h ] && exit 1
+        ;;
+esac

@@ -41,6 +41,11 @@ menuentry "beleleuOS" {
   linux /boot/bzImage rdinit=/init console=ttyS0,115200 console=tty0 loglevel=3
   initrd /boot/initramfs.cpio.gz
 }
+menuentry "beleleuOS (compatibilidade: sem IO-APIC, para VM e PCs com panico de timer)" {
+  set gfxpayload=1024x768x32,1024x768,auto
+  linux /boot/bzImage rdinit=/init console=ttyS0,115200 console=tty0 loglevel=3 noapic
+  initrd /boot/initramfs.cpio.gz
+}
 menuentry "beleleuOS (terminal de recuperacao, sem interface grafica)" {
   linux /boot/bzImage rdinit=/init console=ttyS0,115200 console=tty0 beleleu.gui=0
   initrd /boot/initramfs.cpio.gz

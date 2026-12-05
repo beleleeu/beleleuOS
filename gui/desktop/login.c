@@ -252,6 +252,19 @@ void login_power_menu(int32_t x, int32_t y)
 
 void login_show(void)
 {
+#ifdef __linux__
+    if(U.wayland) {
+        /* o sistema ja autenticou (e a GUI nem e root para ler /etc/shadow):
+         * entra direto como o dono do processo; sair da sessao fecha o labwc */
+        if(g_first) {
+            g_first = false;
+            struct passwd * pw = getpwuid(getuid());
+            session_start(pw ? pw->pw_name : "beleleu");
+        }
+        else beleleu_request_exit();
+        return;
+    }
+#endif
     load_users();
     if(g_first) {
         g_first = false;

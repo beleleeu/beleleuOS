@@ -69,5 +69,24 @@
 #define IC_FOLDER_PLUS  "\xEF\x99\x9E" /* f65e */
 #define IC_WARN         "\xEF\x81\xB1" /* f071 */
 #define IC_BARS         "\xEF\x83\x89" /* f0c9 */
+#define IC_STORE        "\xEF\x95\x8E" /* f54e */
+#define IC_GAMEPAD      "\xEF\x84\x9B" /* f11b */
+#define IC_DOWNLOAD     "\xEF\x80\x99" /* f019 */
+#define IC_BOX          "\xEF\x91\xA6" /* f466 */
+/* so nas fontes de icones (bl_icons_*): use ui_font_icon() nesses rotulos */
+#define IC_MOON         "\xEF\x86\x86" /* f186 */
+#define IC_SUN          "\xEF\x86\x85" /* f185 */
+#define IC_LEAF         "\xEF\x81\xAC" /* f06c */
+#define IC_BLUETOOTH    "\xEF\x8A\x94" /* f294 */
+#define IC_DROP         "\xEF\x81\x83" /* f043 */
+#define IC_VOL_MUTE     "\xEF\x9A\xA9" /* f6a9 */
+#define IC_FIREFOX      "\xEF\x89\xA9" /* f269 (marca) */
+#define IC_DISCORD      "\xEF\x8E\x92" /* f392 (marca) */
+#define IC_SPOTIFY      "\xEF\x86\xBC" /* f1bc (marca) */
+#define IC_CHROME       "\xEF\x89\xA8" /* f268 (marca) */
+#define IC_STEAM        "\xEF\x86\xB6" /* f1b6 (marca) */
+#define IC_PLAY         "\xEF\x81\x8B" /* f04b */
+#define IC_BRUSH        "\xEF\x87\xBC" /* f1fc */
+#define IC_CODE         "\xEF\x84\xA1" /* f121 */
 
 #endif

@@ -34,7 +34,40 @@ if(NOT FONT_SOURCES)
   message(FATAL_ERROR "gui/fonts vazio: rode tools/gen-fonts.sh")
 endif()
 
-add_executable(beleleuOS_GUI main.c cursor.c ${DESKTOP_SOURCES} ${FONT_SOURCES})
+# Wayland (opcional): no Debian a interface roda dentro do labwc como
+# "area de trabalho". Sem libwayland o binario continua so com DRM.
+set(WL_SOURCES "")
+pkg_check_modules(WAYLAND wayland-client)
+pkg_check_modules(WLPROTO wayland-protocols)
+find_program(WAYLAND_SCANNER wayland-scanner)
+if(WAYLAND_FOUND AND WLPROTO_FOUND AND WAYLAND_SCANNER)
+  pkg_get_variable(WLPROTO_DIR wayland-protocols pkgdatadir)
+  set(WL_GEN ${CMAKE_CURRENT_BINARY_DIR}/wl-gen)
+  file(MAKE_DIRECTORY ${WL_GEN})
+  set(WL_XMLS
+    ${WLPROTO_DIR}/stable/xdg-shell/xdg-shell.xml
+    ${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-foreign-toplevel-management-unstable-v1.xml)
+  foreach(xml ${WL_XMLS})
+    get_filename_component(base ${xml} NAME_WE)
+    add_custom_command(
+      OUTPUT ${WL_GEN}/${base}-client-protocol.h ${WL_GEN}/${base}-protocol.c
+      COMMAND ${WAYLAND_SCANNER} client-header ${xml} ${WL_GEN}/${base}-client-protocol.h
+      COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${WL_GEN}/${base}-protocol.c
+      DEPENDS ${xml})
+    list(APPEND WL_SOURCES ${WL_GEN}/${base}-client-protocol.h ${WL_GEN}/${base}-protocol.c)
+  endforeach()
+  list(APPEND WL_SOURCES wl.c)
+  message(STATUS "Wayland: sim (labwc)")
+else()
+  message(STATUS "Wayland: nao (so DRM)")
+endif()
+
+add_executable(beleleuOS_GUI main.c cursor.c ${WL_SOURCES} ${DESKTOP_SOURCES} ${FONT_SOURCES})
+if(WL_SOURCES)
+  target_compile_definitions(beleleuOS_GUI PRIVATE BELELEU_WAYLAND)
+  target_include_directories(beleleuOS_GUI PRIVATE ${WL_GEN} ${WAYLAND_INCLUDE_DIRS})
+  target_link_libraries(beleleuOS_GUI PRIVATE ${WAYLAND_LIBRARIES})
+endif()
 target_include_directories(beleleuOS_GUI PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/desktop ${CMAKE_CURRENT_SOURCE_DIR}/fonts ${DRM_INCLUDE_DIRS})
 target_compile_options(beleleuOS_GUI PRIVATE -Wall -Wno-unused-parameter)

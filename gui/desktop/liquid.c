@@ -188,6 +188,16 @@ static lv_color_t mix(uint32_t a, uint32_t b, lv_opa_t amount_a)
     return lv_color_mix(lv_color_hex(a), lv_color_hex(b), amount_a);
 }
 
+/* opacidade do vidro escolhida em Aparencia (40..100, 80 = padrao) */
+static lv_opa_t glass_scale(int v)
+{
+    int g = U.p.glass_opa;
+    if(g < 40) g = 40;
+    if(g > 100) g = 100;
+    v = v * g / 80;
+    return (lv_opa_t)(v > 250 ? 250 : v);
+}
+
 static void liquid_draw_cb(lv_event_t * e)
 {
     if(!ui_liquid_on()) return;
@@ -199,6 +209,9 @@ static void liquid_draw_cb(lv_event_t * e)
 
     lv_area_t a;
     lv_obj_get_coords(o, &a);
+    /* dock ampliada: o fundo cresce para os lados (transform_width) */
+    lv_area_increase(&a, lv_obj_get_style_transform_width(o, LV_PART_MAIN),
+                     lv_obj_get_style_transform_height(o, LV_PART_MAIN));
     int32_t w = lv_area_get_width(&a), h = lv_area_get_height(&a);
     if(w <= 0 || h <= 0) return;
     int32_t r = lv_obj_get_style_radius(o, LV_PART_MAIN);
@@ -237,7 +250,7 @@ static void liquid_draw_cb(lv_event_t * e)
     if(U.p.liquid != LIQUID_FULL) {
         /* 2a. so desfoque: tinta lisa e borda normal do tema (vidro fosco) */
         rd.bg_color = lv_color_hex(base);
-        rd.bg_opa = LV_OPA_MIX2(panel ? (light ? 215 : 225) : (light ? 175 : 165), opa);
+        rd.bg_opa = LV_OPA_MIX2(panel ? (light ? 215 : 225) : glass_scale(light ? 175 : 165), opa);
         rd.border_color = lv_color_hex(t->edge);
         rd.border_opa = opa;
         lv_draw_rect(layer, &rd, &a);
@@ -245,7 +258,7 @@ static void liquid_draw_cb(lv_event_t * e)
     }
 
     /* 2b. completo: tinta mais fina com brilho descendo do alto, borda clara */
-    lv_opa_t tint = panel ? (light ? 200 : 210) : (light ? 135 : 120);
+    lv_opa_t tint = panel ? (light ? 200 : 210) : glass_scale(light ? 135 : 120);
     rd.bg_color = mix(0xFFFFFF, base, light ? 130 : 55);
     rd.bg_grad.dir = LV_GRAD_DIR_VER;
     rd.bg_grad.stops_count = 2;
@@ -274,10 +287,13 @@ static void liquid_draw_cb(lv_event_t * e)
         lv_draw_rect(layer, &hl, &in);
 
         if(!panel) {
-            int32_t gh = LV_MIN(h / 3, S(14));
+            /* faixa da largura toda com os cantos de baixo arredondados; o
+             * degrade comeca transparente, entao os cantos de cima nao aparecem */
+            int32_t gh = LV_MAX(LV_MIN(h / 3, S(14)), 2 * r);
+            if(gh > h) gh = h;
             lv_draw_rect_dsc_t gl;
             lv_draw_rect_dsc_init(&gl);
-            gl.radius = 0;
+            gl.radius = r;
             gl.bg_opa = opa;
             gl.bg_color = lv_color_white();
             gl.bg_grad.dir = LV_GRAD_DIR_VER;
@@ -288,7 +304,7 @@ static void liquid_draw_cb(lv_event_t * e)
             gl.bg_grad.stops[1].color = lv_color_white();
             gl.bg_grad.stops[1].opa = light ? 40 : 28;
             gl.bg_grad.stops[1].frac = 255;
-            lv_area_t ga = { a.x1 + r, a.y2 - gh, a.x2 - r, a.y2 - 1 };
+            lv_area_t ga = { a.x1 + 1, a.y2 - gh, a.x2 - 1, a.y2 - 1 };
             if(ga.x1 < ga.x2 && ga.y1 < ga.y2) lv_draw_rect(layer, &gl, &ga);
         }
     }

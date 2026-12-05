@@ -47,6 +47,8 @@ static struct {
     lv_obj_t * bar, * start, * app_lbl, * clock, * net_btn, * net_ic, * bat_btn, * bat_lbl, * bell_btn, * bell_lbl;
     lv_obj_t * dock, * dock_tip;
     lv_obj_t * dock_items[MAX_APPS * 2];
+    lv_obj_t * dock_tiles[MAX_APPS * 2];
+    int32_t dock_scale[MAX_APPS * 2];   /* ampliacao atual (256 = 1x) */
     int dock_app[MAX_APPS * 2];
     int n_dock;
     bool dock_hidden;
@@ -86,7 +88,7 @@ static int32_t dock_item_size(void)
     return S(sz[U.p.dock_size]);
 }
 
-static int32_t dock_h(void) { return dock_item_size() + S(12); }
+static int32_t dock_h(void) { return dock_item_size() + S(18); }   /* folga para o ponto de app aberto */
 
 int32_t shell_bottom_reserved(void)
 {
@@ -124,14 +126,17 @@ static lv_image_dsc_t * wall_gradient(int32_t w, int32_t h, const theme_t * t)
     static const uint8_t BAYER[4][4] = { {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5} };
     const float g1x = w * 0.10f, g1y = h * 1.10f, g1r = w * 0.75f, a1 = 0.85f;
     const float g2x = w * 0.95f, g2y = h * -0.10f, g2r = w * 0.50f, a2 = 0.70f;
+    /* terceiro brilho, mais fraco, com a cor de destaque do tema */
+    const float g3x = w * 0.78f, g3y = h * 0.95f, g3r = w * 0.38f, a3 = 0.32f;
     for(int32_t y = 0; y < h; y++) {
         float fy = (float)y / (float)(h > 1 ? h - 1 : 1);
         float br = ch(t->wall_a, 16) + (ch(t->wall_b, 16) - ch(t->wall_a, 16)) * fy;
         float bg = ch(t->wall_a, 8) + (ch(t->wall_b, 8) - ch(t->wall_a, 8)) * fy;
         float bb = ch(t->wall_a, 0) + (ch(t->wall_b, 0) - ch(t->wall_a, 0)) * fy;
-        float dy1 = (y - g1y) / g1r, dy2 = (y - g2y) / g2r;
+        float dy1 = (y - g1y) / g1r, dy2 = (y - g2y) / g2r, dy3 = (y - g3y) / g3r;
         dy1 *= dy1;
         dy2 *= dy2;
+        dy3 *= dy3;
         uint32_t * line = px + (size_t)y * w;
         for(int32_t x = 0; x < w; x++) {
             float dx1 = (x - g1x) / g1r, dx2 = (x - g2x) / g2r;
@@ -145,6 +150,12 @@ static lv_image_dsc_t * wall_gradient(int32_t w, int32_t h, const theme_t * t)
             r += (ch(t->glow_b, 16) - r) * k2;
             g += (ch(t->glow_b, 8) - g) * k2;
             b += (ch(t->glow_b, 0) - b) * k2;
+            float dx3 = (x - g3x) / g3r;
+            float k3 = 1.0f - (dx3 * dx3 + dy3);
+            k3 = k3 > 0 ? k3 * k3 * a3 : 0;
+            r += (ch(t->accent, 16) - r) * k3;
+            g += (ch(t->accent, 8) - g) * k3;
+            b += (ch(t->accent, 0) - b) * k3;
             float dz = (BAYER[y & 3][x & 3] - 7.5f) / 16.0f;
             int ri = (int)(r + dz + 0.5f), gi = (int)(g + dz + 0.5f), bi = (int)(b + dz + 0.5f);
             ri = LV_CLAMP(0, ri, 255);
@@ -364,10 +375,12 @@ static int net_list(net_if_t * out, int max)
 static void dhcp_cb(lv_event_t * e)
 {
     const char * ifn = lv_event_get_user_data(e);
-    char * argv[] = { "udhcpc", "-i", (char *)ifn, "-n", "-q", "-t", "4", NULL };
+    /* Debian: quem cuida da rede e o NetworkManager */
+    char * nm[] = { "nmcli", "device", "connect", (char *)ifn, NULL };
+    char * bb[] = { "udhcpc", "-i", (char *)ifn, "-n", "-q", "-t", "4", NULL };
     ui_popover_close();
-    ui_notify(IC_WIRED, "Rede", "Pedindo endereço ao roteador (DHCP)...");
-    run_argv(argv, false);
+    ui_notify(IC_WIRED, "Rede", U.wayland ? "Reconectando pelo NetworkManager..." : "Pedindo endereço ao roteador (DHCP)...");
+    if(run_argv(U.wayland ? nm : bb, false) != 0) ui_notify(IC_WARN, "Rede", "Não foi possível pedir o endereço.");
 }
 
 static void net_click_cb(lv_event_t * e)
@@ -392,8 +405,10 @@ static void net_click_cb(lv_event_t * e)
         ui_label(box, t, U.f_small, TX_DIM);
         snprintf(t, sizeof t, "MAC: %s", ifs[i].mac);
         ui_label(box, t, U.f_small, TX_DIM);
-        if(ifs[i].wireless) ui_label(box, "Wi-Fi ainda não tem configuração pela interface.", U.f_small, TX_DIM);
-        ui_menu_row(p, IC_SYNC, "Renovar endereço (DHCP)", dhcp_cb, ifs[i].name);
+        if(ifs[i].wireless)
+            ui_label(box, U.wayland ? "Wi-Fi: no Terminal, rode nmtui para escolher a rede."
+                                    : "Wi-Fi ainda não tem configuração pela interface.", U.f_small, TX_DIM);
+        ui_menu_row(p, IC_SYNC, U.wayland ? "Reconectar" : "Renovar endereço (DHCP)", dhcp_cb, ifs[i].name);
     }
     ui_popover_fit();
 }
@@ -579,15 +594,21 @@ static void menu_open_cb(lv_event_t * e)
     ui_open_app(ui_apps[i].id, NULL);
 }
 
-static void menu_pin_cb(lv_event_t * e)
+static int g_menu_ctx;
+static void menu_ctx_open(void * u) { LV_UNUSED(u); ui_open_app(ui_apps[g_menu_ctx].id, NULL); }
+static void menu_ctx_pin(void * u) { LV_UNUSED(u); ui_toggle_pin(ui_apps[g_menu_ctx].id); build_dock(); }
+
+static void menu_ctx_cb(lv_event_t * e)
 {
-    int i = (int)(intptr_t)lv_event_get_user_data(e);
-    ui_toggle_pin(ui_apps[i].id);
-    lv_obj_t * b = lv_event_get_current_target(e);
-    bool on = ui_is_pinned(ui_apps[i].id);
-    ui_pill_set(b, on);
-    lv_label_set_text(lv_obj_get_child(b, 0), on ? "Na dock" : "Fixar");
-    build_dock();
+    g_menu_ctx = (int)(intptr_t)lv_event_get_user_data(e);
+    lv_point_t * pt = lv_event_get_param(e);
+    int32_t x = pt ? pt->x : S(40), y = pt ? pt->y : S(80);
+    menu_item_t items[2] = {
+        { IC_PLUS, "Abrir", menu_ctx_open, NULL, false },
+        { IC_DOTS, ui_is_pinned(ui_apps[g_menu_ctx].id) ? "Remover da dock" : "Manter na dock", menu_ctx_pin, NULL, false },
+    };
+    ui_popover_close();
+    ui_context_menu(x, y, items, 2);
 }
 
 static void menu_fill(const char * filter)
@@ -609,20 +630,32 @@ static void menu_fill(const char * filter)
             }
             if(!hit) continue;
         }
-        lv_obj_t * r = ui_button(SH.menu_list, S(8), menu_open_cb, (void *)(intptr_t)i);
-        lv_obj_set_size(r, lv_pct(100), S(38));
-        lv_obj_set_style_pad_hor(r, S(10), 0);
-        lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+        /* grade estilo Launchpad: icone colorido com o nome embaixo;
+         * botao direito abre "Manter na dock / Remover da dock" */
+        lv_obj_t * r = ui_button(SH.menu_list, S(12), menu_open_cb, (void *)(intptr_t)i);
+        lv_obj_set_size(r, S(78), S(100));   /* nome em ate 2 linhas */
+        lv_obj_set_style_pad_all(r, S(4), 0);
+        lv_obj_set_style_pad_top(r, S(8), 0);
+        lv_obj_set_flex_flow(r, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(r, S(12), 0);
-        lv_obj_t * ic = ui_label(r, ui_apps[i].icon, NULL, TX_ACCENT);
-        lv_obj_set_width(ic, S(20));
-        lv_obj_set_style_text_align(ic, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_t * nm = ui_label(r, ui_apps[i].name, NULL, TX_NORMAL);
-        lv_obj_set_flex_grow(nm, 1);
-        bool on = ui_is_pinned(ui_apps[i].id);
-        lv_obj_t * pill = ui_pill(r, on ? "Na dock" : "Fixar", on, menu_pin_cb, (void *)(intptr_t)i);
-        lv_group_remove_obj(pill);
+        lv_obj_set_style_pad_row(r, S(6), 0);
+        lv_obj_add_event_cb(r, menu_ctx_cb, UI_EVENT_CONTEXT, (void *)(intptr_t)i);
+        ui_app_tile(r, i, S(46));
+        lv_obj_t * nm = ui_label(r, ui_apps[i].name, U.f_small, TX_NORMAL);
+        lv_obj_set_width(nm, lv_pct(100));
+        lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
+        if(ui_is_pinned(ui_apps[i].id)) {
+            /* pontinho discreto: app esta na dock */
+            lv_obj_t * d = lv_obj_create(r);
+            lv_obj_remove_style_all(d);
+            lv_obj_add_flag(d, LV_OBJ_FLAG_IGNORE_LAYOUT);
+            lv_obj_set_size(d, S(5), S(5));
+            lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(d, lv_color_hex(T()->accent), 0);
+            lv_obj_align(d, LV_ALIGN_TOP_RIGHT, -S(6), S(4));
+        }
         shown++;
     }
     if(!shown) ui_label(SH.menu_list, "Nenhum aplicativo encontrado.", U.f_small, TX_DIM);
@@ -681,6 +714,10 @@ static void open_menu(void)
     lv_obj_add_event_cb(SH.menu_search, menu_search_ready_cb, LV_EVENT_READY, NULL);
 
     SH.menu_list = ui_col(p, S(2));
+    lv_obj_set_flex_flow(SH.menu_list, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_column(SH.menu_list, S(2), 0);
+    lv_obj_set_style_pad_row(SH.menu_list, S(2), 0);
+    lv_obj_set_style_pad_top(SH.menu_list, S(4), 0);
     menu_fill(NULL);
 
     ui_sep(p);
@@ -711,6 +748,10 @@ static void start_cb(lv_event_t * e)
 static void dock_click_cb(lv_event_t * e)
 {
     int app = (int)(intptr_t)lv_event_get_user_data(e);
+    if(ui_app_external(app)) {
+        ui_ext_click(app, true);
+        return;
+    }
     ui_win_t * w = wm_find_app(app);
     if(!w) {
         ui_open_app(ui_apps[app].id, NULL);
@@ -726,6 +767,10 @@ static void ctx_new_win(void * u) { LV_UNUSED(u); ui_open_app(ui_apps[g_ctx_app]
 static void ctx_close_all(void * u)
 {
     LV_UNUSED(u);
+    if(ui_app_external(g_ctx_app)) {
+        ui_ext_close(g_ctx_app);
+        return;
+    }
     ui_win_t * list[32];
     int n = wm_list(list, 32);
     for(int i = n - 1; i >= 0; i--)
@@ -740,35 +785,122 @@ static void dock_ctx_cb(lv_event_t * e)
     menu_item_t items[4];
     int n = 0;
     bool open = wm_count_app(g_ctx_app) > 0;
-    if(!open || ui_apps[g_ctx_app].multi) items[n++] = (menu_item_t){ IC_PLUS, open ? "Nova janela" : "Abrir", ctx_new_win, NULL, false };
-    items[n++] = (menu_item_t){ IC_DOTS, ui_is_pinned(ui_apps[g_ctx_app].id) ? "Remover da dock" : "Manter na dock", ctx_pin, NULL, false };
+    /* app externo sem comando conhecido (so a janela): nao da para abrir nem fixar */
+    bool can_open = !ui_app_external(g_ctx_app) || ui_apps[g_ctx_app].exec;
+    if(can_open && (!open || ui_apps[g_ctx_app].multi))
+        items[n++] = (menu_item_t){ IC_PLUS, open ? "Nova janela" : "Abrir", ctx_new_win, NULL, false };
+    if(can_open)
+        items[n++] = (menu_item_t){ IC_DOTS, ui_is_pinned(ui_apps[g_ctx_app].id) ? "Remover da dock" : "Manter na dock", ctx_pin, NULL, false };
     if(open) items[n++] = (menu_item_t){ IC_CLOSE, "Fechar", ctx_close_all, NULL, true };
     ui_context_menu(pt->x, pt->y - S(40) * n - S(20), items, n);
+}
+
+/* margem de desenho para o icone ampliado: sem ela o LVGL recorta os filhos
+ * na area do pai mesmo com OVERFLOW_VISIBLE */
+static void dock_ext_cb(lv_event_t * e)
+{
+    lv_event_set_ext_draw_size(e, dock_item_size() * 6 / 10);
 }
 
 static void dock_add(int app)
 {
     if(SH.n_dock >= MAX_APPS * 2) return;
     int32_t sz = dock_item_size();
-    lv_obj_t * b = ui_button(SH.dock, S(10), dock_click_cb, (void *)(intptr_t)app);
-    lv_group_remove_obj(b);
+    lv_obj_t * b = ui_box(SH.dock);
     lv_obj_set_size(b, sz, sz);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_add_event_cb(b, dock_click_cb, LV_EVENT_CLICKED, (void *)(intptr_t)app);
     lv_obj_add_event_cb(b, dock_ctx_cb, UI_EVENT_CONTEXT, (void *)(intptr_t)app);
-    lv_obj_t * ic = ui_label(b, ui_apps[app].icon, U.f_icon, TX_NORMAL);
-    lv_obj_align(ic, LV_ALIGN_CENTER, 0, -S(2));
+    lv_obj_add_event_cb(b, dock_ext_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
+    lv_obj_refresh_ext_draw_size(b);
+    lv_obj_set_style_opa(b, LV_OPA_70, LV_STATE_PRESSED);   /* aperto: escurece um pouco */
+    lv_obj_t * tile = ui_app_tile(b, app, sz);
+    lv_obj_set_style_transform_pivot_x(tile, sz / 2, 0);
+    lv_obj_set_style_transform_pivot_y(tile, sz, 0);        /* cresce para cima */
+
+    /* ponto embaixo: aberto (claro), em foco (traco no destaque), so minimizado (vazado) */
     int nwin = wm_count_app(app);
     if(nwin) {
+        bool active, all_min = true;
+        if(ui_app_external(app)) {
+            active = ui_ext_active(app);
+            all_min = ui_ext_all_minimized(app);
+        }
+        else {
+            ui_win_t * w = wm_find_app(app);
+            active = w && w == wm_active() && !w->minimized;
+            ui_win_t * list[32];
+            int n = wm_list(list, 32);
+            for(int i = 0; i < n; i++) if(list[i]->app == app && !list[i]->minimized) all_min = false;
+        }
         lv_obj_t * ind = ui_box(b);
-        ui_win_t * w = wm_find_app(app);
-        bool active = w && w == wm_active() && !w->minimized;
-        lv_obj_set_size(ind, active ? S(16) : S(6), S(4));
-        lv_obj_set_style_radius(ind, S(2), 0);
-        lv_obj_set_style_bg_color(ind, C(active ? ui_accent() : T()->dim), 0);
-        lv_obj_set_style_bg_opa(ind, LV_OPA_COVER, 0);
-        lv_obj_align(ind, LV_ALIGN_BOTTOM_MID, 0, -S(2));
+        lv_obj_set_size(ind, active ? S(14) : S(5), S(5));
+        lv_obj_set_style_radius(ind, LV_RADIUS_CIRCLE, 0);
+        if(all_min) {
+            lv_obj_set_style_border_width(ind, 1, 0);
+            lv_obj_set_style_border_color(ind, C(T()->text), 0);
+            lv_obj_set_style_border_opa(ind, LV_OPA_70, 0);
+        }
+        else {
+            lv_obj_set_style_bg_color(ind, active ? C(ui_accent()) : C(T()->text), 0);
+            lv_obj_set_style_bg_opa(ind, active ? LV_OPA_COVER : LV_OPA_80, 0);
+        }
+        lv_obj_align(ind, LV_ALIGN_BOTTOM_MID, 0, S(9));
     }
     SH.dock_items[SH.n_dock] = b;
+    SH.dock_tiles[SH.n_dock] = tile;
+    SH.dock_scale[SH.n_dock] = 256;
     SH.dock_app[SH.n_dock++] = app;
+}
+
+/* Ampliacao ao passar o mouse: cada icone cresce conforme a distancia do
+ * ponteiro ao seu centro (curva suave, alcance de ~2,5 icones). So os icones
+ * cujo fator muda sao redesenhados. Desligada no modo Ultra leve. */
+static int32_t dock_mag_max(void)
+{
+    if(U.p.perf == PERF_ULTRA || U.p.dock_mag <= 0) return 0;
+    return U.p.dock_mag == 1 ? 77 : 141;   /* +30% ou +55% */
+}
+
+static void dock_magnify(int32_t x, bool inside)
+{
+    int32_t extra = dock_mag_max();
+    int32_t sz = dock_item_size();
+    int32_t range = sz * 5 / 2;
+    int32_t grow[MAX_APPS * 2], total = 0;
+    bool changed = false;
+    for(int i = 0; i < SH.n_dock; i++) {
+        int32_t s = 256;
+        if(inside && extra) {
+            lv_area_t a;
+            lv_obj_get_coords(SH.dock_items[i], &a);
+            int32_t d = LV_ABS(x - (a.x1 + a.x2) / 2);
+            if(d < range) {
+                int32_t f = 256 - d * 256 / range;            /* 0..256 */
+                f = f * f / 256;                              /* suave nas pontas */
+                s = 256 + extra * f / 256;
+            }
+        }
+        grow[i] = sz * (s - 256) / 256;
+        total += grow[i];
+        if(s == SH.dock_scale[i]) continue;
+        SH.dock_scale[i] = s;
+        changed = true;
+        lv_obj_set_style_transform_scale(SH.dock_tiles[i], s, 0);
+    }
+    if(!changed && lv_obj_get_style_transform_width(SH.dock, LV_PART_MAIN) == total / 2) return;
+    /* afasta os vizinhos para nao se sobreporem e alarga o fundo da dock
+     * (transform_width: so desenho, sem refazer o layout) */
+    int32_t acc = 0;
+    for(int i = 0; i < SH.n_dock; i++) {
+        /* icone e o pontinho de "aberto" andam juntos (o item em si fica
+         * parado, senao a distancia ao ponteiro mudaria a cada quadro) */
+        int32_t dx = acc + grow[i] / 2 - total / 2;
+        uint32_t nch = lv_obj_get_child_count(SH.dock_items[i]);
+        for(uint32_t k = 0; k < nch; k++) lv_obj_set_style_translate_x(lv_obj_get_child(SH.dock_items[i], k), dx, 0);
+        acc += grow[i];
+    }
+    lv_obj_set_style_transform_width(SH.dock, total / 2, 0);
 }
 
 static void anim_dock_w(void * o, int32_t v) { lv_obj_set_width(o, v); }
@@ -839,8 +971,11 @@ void shell_dock_refresh(void)
 {
     build_dock();
     if(SH.app_lbl) {
+        /* app em foco: um externo (Firefox...) se o compositor diz que esta na
+         * frente, senao a janela interna ativa */
         ui_win_t * w = wm_active();
-        lv_label_set_text(SH.app_lbl, w && !w->minimized ? ui_apps[w->app].name : "");
+        const char * ext = ui_ext_active_name();
+        lv_label_set_text(SH.app_lbl, ext ? ext : w && !w->minimized ? ui_apps[w->app].name : "");
     }
 }
 
@@ -875,6 +1010,15 @@ void shell_pointer_moved(int32_t x, int32_t y)
     }
     else if(SH.dock_hidden) dock_set_hidden(false);
 
+    /* ampliacao: dentro da faixa da dock (um pouco acima dela tambem) */
+    bool in_band = false;
+    if(!SH.dock_hidden && SH.n_dock && !ui_popover_open()) {
+        lv_area_t da;
+        lv_obj_get_coords(SH.dock, &da);
+        in_band = x >= da.x1 - S(20) && x <= da.x2 + S(20) && y >= da.y1 - S(14) && y <= da.y2;
+    }
+    dock_magnify(x, in_band);
+
     /* dica com o nome do app sobre o icone */
     int hit = -1;
     if(!SH.dock_hidden) {
@@ -906,7 +1050,8 @@ void shell_pointer_moved(int32_t x, int32_t y)
     lv_area_t a;
     lv_obj_get_coords(SH.dock_items[hit], &a);
     int32_t tw = lv_obj_get_width(SH.dock_tip);
-    lv_obj_set_pos(SH.dock_tip, (a.x1 + a.x2) / 2 - tw / 2, a.y1 - lv_obj_get_height(SH.dock_tip) - S(10));
+    int32_t grow = (a.y2 - a.y1) * (SH.dock_scale[hit] - 256) / 256;   /* icone ampliado */
+    lv_obj_set_pos(SH.dock_tip, (a.x1 + a.x2) / 2 - tw / 2, a.y1 - grow - lv_obj_get_height(SH.dock_tip) - S(10));
 }
 
 /* ------------------------------------------------- area de trabalho */
@@ -1397,6 +1542,12 @@ bool shell_desk_key(uint32_t key, int linux_code)
 /* --------------------------------------------------------------- tela */
 
 static void bar_ctx_cb(lv_event_t * e) { LV_UNUSED(e); }
+static void cc_click_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    if(ui_popover_open()) ui_popover_close();
+    else control_center_open();
+}
 
 static lv_obj_t * bar_btn(lv_obj_t * parent, lv_event_cb_t cb)
 {
@@ -1474,6 +1625,8 @@ void shell_build(void)
     SH.bat_btn = bar_btn(SH.bar, bat_click_cb);
     SH.bat_lbl = ui_label(SH.bat_btn, "", U.f_small, TX_NORMAL);
     lv_obj_add_flag(SH.bat_btn, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t * ccb = bar_btn(SH.bar, cc_click_cb);
+    ui_label(ccb, IC_SLIDERS, NULL, TX_NORMAL);
     SH.bell_btn = bar_btn(SH.bar, bell_click_cb);
     SH.bell_lbl = ui_label(SH.bell_btn, IC_BELL, NULL, TX_DIM);
     lv_obj_t * cb = bar_btn(SH.bar, clock_click_cb);
@@ -1485,11 +1638,13 @@ void shell_build(void)
     SH.dock = ui_box(scr);
     lv_obj_set_size(SH.dock, 0, dock_h());      /* largura: dock_fit() em build_dock */
     lv_obj_align(SH.dock, LV_ALIGN_BOTTOM_MID, 0, -S(10));
-    ui_glass(SH.dock, S(14));
-    lv_obj_add_flag(SH.dock, LV_OBJ_FLAG_CLICKABLE | NO_HOVER);
+    ui_glass(SH.dock, S(20));
+    lv_obj_add_flag(SH.dock, LV_OBJ_FLAG_CLICKABLE | NO_HOVER | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_add_event_cb(SH.dock, dock_ext_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
+    lv_obj_refresh_ext_draw_size(SH.dock);
     lv_obj_set_flex_flow(SH.dock, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(SH.dock, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(SH.dock, S(6), 0);
+    lv_obj_set_style_pad_column(SH.dock, S(8), 0);
 
     U.overlay = ui_box(scr);
     lv_obj_set_size(U.overlay, U.w, U.h);
@@ -1529,6 +1684,7 @@ void shell_build(void)
     shell_notif_changed();
     shell_set_keyboard_desktop();
     if(U.p.dock_autohide) dock_set_hidden(true);
+    labwc_sync_margins();
 }
 
 /* reaplica preferencias visuais sem fechar nada */
@@ -1543,6 +1699,7 @@ void shell_rebuild(void)
     build_dock();
     desk_refresh(true);
     wm_relayout();
+    labwc_sync_margins();
 }
 
 void shell_exit_session(void)

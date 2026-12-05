@@ -1,0 +1,9 @@
+# repositorio do beleleuOS - gerado por tools/build-repo.sh
+# nome	versao	bytes	sha256	categoria	comando	titulo	descricao
+2048	1.0	30418	5a7615fed1904c678394d3463a196da8a0d179bac09dae2b723e19af4f990515	Jogos	2048	2048	Junte numeros iguais ate chegar a 2048 (com desfazer)
+beleleufetch	1.0	1049	8fa168f62a9c0e03551e4631e429fc07e35f6ce51b9b2c829512b078dcc3d3c2	Sistema	beleleufetch	beleleufetch	Mostra o sistema, memoria, IP e pacotes ao lado do logo
+campo-minado	1.0	18969	22dc0ab04d7d5baf3a46c9fe2f43d4ba0fa3e9199cf2e27540a3cef5d0a76ab7	Jogos	campo-minado medio	Campo minado	Ache as bombas: facil, medio ou dificil
+clima	1.0	491	f043d98f5d13995ced25bc41f3c4fcdb8aef8abc33522cf5f022e63414c6f3c3	Internet	clima	Clima	Previsao do tempo no terminal (wttr.in): clima Sao Paulo
+cobrinha	1.0	30036	7a00ee3e7bcaf5b832e09c07293c36586820118e9c5a3cf6f693aaaab93aee38	Jogos	cobrinha	Cobrinha	Jogo da cobrinha: coma as frutas sem bater na parede
+lua	5.4.7	293957	5202a0fe3706773e89c6b449c4a7c3693478d743c3df65ce71f559baa4ad439f	Programacao	lua	Lua	Linguagem Lua 5.4.7 (lua e luac): leve, rapida, otima para aprender
+sqlite	3.54.1	817092	3506477d15b179ca25dc324ae37632e57a10166f507841011fd5f96a1b1fdd90	Programacao	sqlite3	SQLite	Banco de dados SQL num arquivo so (sqlite3 3.54.1)

@@ -47,44 +47,20 @@ else
   # BusyBox static linking avoids needing a separate libc in this first initramfs.
   sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
   sed -i 's/^CONFIG_TC=y/# CONFIG_TC is not set/' .config
+  # bpkg/Loja: wget com HTTPS (TLS proprio do BusyBox), sha256sum e ipcalc (DHCP)
+  for opt in FEATURE_WGET_HTTPS FEATURE_WGET_TIMEOUT SHA256SUM IPCALC FEATURE_IPCALC_LONG_OPTIONS; do
+    sed -i "s/^# CONFIG_$opt is not set/CONFIG_$opt=y/" .config
+  done
+  yes "" | make oldconfig >/dev/null || true   # aceita o padrao das sub-opcoes novas
   make -j"$(nproc)"
 fi
 make CONFIG_PREFIX="$ROOTFS" install
+for opt in FEATURE_WGET_HTTPS SHA256SUM IPCALC; do
+  grep -q "^CONFIG_$opt=y" .config || echo "AVISO: BusyBox sem CONFIG_$opt (bpkg/Loja/rede podem falhar; rode sem SKIP_KERNEL=1)"
+done
 
 # ------------------------------------------------------------- GUI (LVGL)
-echo "[beleleuOS] Preparing LVGL ${LVGL_VERSION}"
-if [[ ! -f "$ROOT/lvgl/lvgl.h" ]]; then
-  git clone --depth 1 --branch "$LVGL_VERSION" https://github.com/lvgl/lvgl.git "$ROOT/lvgl"
-fi
-grep -q "LVGL_VERSION_MAJOR 9" "$ROOT/lvgl/lv_version.h" || echo "AVISO: lvgl/ nao e 9.x"
-
-# Patch para bug do LVGL 9.2.2 (lv_linux_drm.c, drm_dmabuf_set_plane): se o
-# drmModeAtomicCommit falha, drm_dev->req continua apontando para memoria
-# liberada e drm_flush_wait() faz poll() para sempre -> o programa fica
-# "rodando" com a tela preta e sem nenhum log.
-DRM_C="$ROOT/lvgl/src/drivers/display/drm/lv_linux_drm.c"
-if ! grep -q "beleleuOS-patch" "$DRM_C"; then
-  # insere "drm_dev->req = NULL;" depois de todo AtomicFree que nao tem essa linha logo abaixo
-  awk '{
-         if (pending && $0 !~ /drm_dev->req = NULL/) print indent "drm_dev->req = NULL; /* beleleuOS-patch */"
-         pending = 0
-         print
-         if ($0 ~ /drmModeAtomicFree\(drm_dev->req\);/) { pending = 1; match($0, /^[ \t]*/); indent = substr($0, 1, RLENGTH) }
-       }' "$DRM_C" > "$DRM_C.new"
-  mv "$DRM_C.new" "$DRM_C"
-  grep -q "beleleuOS-patch" "$DRM_C" || { echo "ERRO: patch do driver DRM do LVGL nao aplicado"; exit 1; }
-fi
-# Segundo patch: o driver sempre usa conn->modes[0]. Para o usuario escolher a
-# resolucao em Ajustes > Tela, o modo passa a vir de beleleu_pick_mode()
-# (gui/main.c), que procura o modo pedido em BELELEU_MODE e cai no [0].
-if ! grep -q "beleleu_pick_mode" "$DRM_C"; then
-  sed -i 's/&conn->modes\[0\], sizeof(drmModeModeInfo)/\&conn->modes[beleleu_pick_mode(conn->modes, conn->count_modes)], sizeof(drmModeModeInfo)/' "$DRM_C"
-  sed -i 's/drm_dev->width = conn->modes\[0\]\.hdisplay;/drm_dev->width = drm_dev->mode.hdisplay;/' "$DRM_C"
-  sed -i 's/drm_dev->height = conn->modes\[0\]\.vdisplay;/drm_dev->height = drm_dev->mode.vdisplay;/' "$DRM_C"
-  sed -i '0,/#include <xf86drmMode.h>/s//#include <xf86drmMode.h>\nint beleleu_pick_mode(const drmModeModeInfo * modes, int n); \/* beleleuOS-mode *\//' "$DRM_C"
-  [[ $(grep -c "beleleu_pick_mode\|drm_dev->mode.hdisplay\|drm_dev->mode.vdisplay" "$DRM_C") -ge 4 ]] \
-    || { echo "ERRO: patch de escolha de resolucao do driver DRM nao aplicado"; exit 1; }
-fi
+LVGL_VERSION="$LVGL_VERSION" bash "$ROOT/tools/prep-lvgl.sh"
 
 echo "[beleleuOS] Building beleleuOS_GUI"
 # headers que a GUI precisa (Ubuntu/Debian: libdrm-dev, libcrypt-dev)
@@ -96,7 +72,7 @@ ls "$ROOT"/gui/fonts/*.c >/dev/null 2>&1 || { echo "ERRO: gui/fonts vazio - rode
 cmake -S "$ROOT/gui" -B "$WORK/gui-build" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$WORK/gui-build" -j"$(nproc)"
 install -D -m 0755 "$WORK/gui-build/beleleuOS_GUI" "$ROOTFS/usr/bin/beleleuOS_GUI"
-chmod 0755 "$ROOTFS/usr/bin/beleleu-session" "$ROOTFS/init" "$ROOTFS/etc/init.d/rcS"
+chmod 0755 "$ROOTFS/usr/bin/beleleu-session" "$ROOTFS/usr/bin/bpkg" "$ROOTFS/usr/share/udhcpc/default.script" "$ROOTFS/init" "$ROOTFS/etc/init.d/rcS"
 
 # Dados da interface: licencas (citadas em "Sobre"), pasta de papeis de
 # parede e as pastas padrao do usuario (o rcS recria se faltarem).

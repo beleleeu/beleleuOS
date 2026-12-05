@@ -1,0 +1,59 @@
+<?xml version="1.0"?>
+<!--
+  Modelo do rc.xml do labwc no beleleuOS (Debian).
+  NAO edite a copia em /run: a interface (gui/desktop/labwc.c) regrava ela
+  a partir deste modelo trocando @TOP@ e @BOTTOM@ pela altura da barra e da
+  dock, e manda o labwc reler (SIGHUP).
+  Referencia: labwc-config(5) e https://labwc.github.io/integration.html
+-->
+<labwc_config>
+
+  <core>
+    <decoration>server</decoration>
+    <gap>6</gap>
+  </core>
+
+  <theme>
+    <cornerRadius>10</cornerRadius>
+    <font place="ActiveWindow"><name>sans</name><size>10</size><weight>bold</weight></font>
+    <font place="InactiveWindow"><name>sans</name><size>10</size></font>
+    <font place="MenuItem"><name>sans</name><size>10</size></font>
+    <font place="OnScreenDisplay"><name>sans</name><size>10</size></font>
+  </theme>
+
+  <!-- faixas da tela que janelas novas/maximizadas nao ocupam:
+       a barra de cima e a dock da interface -->
+  <margin top="@TOP@" bottom="@BOTTOM@" left="0" right="0" />
+
+  <placement><policy>center</policy></placement>
+
+  <focus>
+    <followMouse>no</followMouse>
+    <raiseOnFocus>no</raiseOnFocus>
+  </focus>
+
+  <keyboard>
+    <default />
+    <repeatRate>25</repeatRate>
+    <repeatDelay>400</repeatDelay>
+    <!-- Super+E: navegador -->
+    <keybind key="W-e"><action name="Execute" command="sh -c 'exec firefox-esr || exec firefox'" /></keybind>
+  </keyboard>
+
+  <mouse><default /></mouse>
+
+  <libinput>
+    <device category="default"><naturalScroll>no</naturalScroll><tap>yes</tap></device>
+  </libinput>
+
+  <windowRules>
+    <!-- a propria interface: sem borda, fora do Alt+Tab, colada em 0,0,
+         sempre no fundo e sem ser empurrada pelas margens acima -->
+    <windowRule identifier="beleleu-desktop" serverDecoration="no" skipTaskbar="yes"
+                skipWindowSwitcher="yes" fixedPosition="yes">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ToggleAlwaysOnBottom" />
+    </windowRule>
+  </windowRules>
+
+</labwc_config>

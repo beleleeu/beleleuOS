@@ -1,5 +1,5 @@
 #!/bin/sh
-export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH=/opt/bin:/bin:/sbin:/usr/bin:/usr/sbin
 
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
@@ -56,10 +56,18 @@ if [ -b "$DATA_DEV" ] && mount -t ext4 "$DATA_DEV" /data; then
   fi
 
   mount --bind /data/home /home
+
+  # Programas instalados pela Loja / bpkg
+  mkdir -p /data/opt
+  mount --bind /data/opt /opt
 else
   echo "sem disco"
   chown beleleu:beleleu /home/beleleu
 fi
+
+# Pastas do bpkg: do usuario da sessao, que instala sem precisar de root
+mkdir -p /opt/apps /opt/bin /opt/bpkg
+chown beleleu:beleleu /opt/apps /opt/bin /opt/bpkg
 
 # Pastas padrao do usuario (a interface grafica usa Desktop/Documentos/Imagens)
 for d in Desktop Documentos Imagens; do
@@ -75,5 +83,11 @@ echo "  uma distro por beleleu   "
 echo "---------------------------"
 echo ""
 
-ip link set eth0 up
-udhcpc -i eth0 -b
+# Rede: DHCP em toda placa cabeada que existir (eth0, eth1...)
+ip link set lo up
+for n in /sys/class/net/*; do
+  i=${n##*/}
+  case "$i" in lo|sit*|tun*|wl*) continue ;; esac
+  ip link set "$i" up
+  udhcpc -i "$i" -b >/dev/null 2>&1
+done

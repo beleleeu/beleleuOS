@@ -1,0 +1,48 @@
+#!/bin/sh
+# beleleufetch - mostra as informacoes do sistema ao lado do logo
+. /etc/os-release 2>/dev/null
+up=$(awk '{ s = int($1); printf "%dh %02dmin", s / 3600, (s % 3600) / 60 }' /proc/uptime)
+mem=$(awk '/^MemTotal/ { t = $2 } /^MemAvailable/ { a = $2 }
+           END { printf "%d MB de %d MB", (t - a) / 1024, t / 1024 }' /proc/meminfo)
+cpu=$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo)
+ncpu=$(grep -c '^processor' /proc/cpuinfo)
+res=$(cat /sys/class/drm/*/modes 2>/dev/null | head -n1)
+ip=$(ip -4 -o addr show scope global 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4; exit }')
+disco=$(df -h /opt 2>/dev/null | awk 'NR == 2 { print $3 " de " $2 }')
+pac=$(ls -d /opt/apps/*/ 2>/dev/null | wc -l)
+
+set -- \
+  "${USER:-$(id -un)}@$(hostname)" \
+  "-----------------" \
+  "Sistema:  ${PRETTY_NAME:-beleleuOS}" \
+  "Kernel:   $(uname -r)" \
+  "Ligado:   $up" \
+  "Shell:    BusyBox $(busybox 2>/dev/null | head -n1 | awk '{ print $2 }')" \
+  "Pacotes:  $pac (bpkg)" \
+  "Tela:     ${res:-?}" \
+  "CPU:      ${cpu:-?} (x$ncpu)" \
+  "Memoria:  $mem" \
+  "Disco:    ${disco:-?}" \
+  "IP:       ${ip:-sem rede}"
+
+logo='   ____       _      _
+  | __ )  ___| | ___| | ___ _   _
+  |  _ \ / _ \ |/ _ \ |/ _ \ | | |
+  | |_) |  __/ |  __/ |  __/ |_| |
+  |____/ \___|_|\___|_|\___|\__,_|
+               ___  ____
+              / _ \/ ___|
+             | | | \___ \
+             | |_| |___) |
+              \___/|____/
+
+'
+
+echo
+i=0
+printf '%s\n' "$logo" | while IFS= read -r l; do
+  i=$((i + 1))
+  eval "info=\${$i:-}" 2>/dev/null
+  printf '%-36s %s\n' "$l" "$info"
+done
+echo

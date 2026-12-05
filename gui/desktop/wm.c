@@ -59,6 +59,7 @@ ui_win_t * wm_find_app(int app)
 
 int wm_count_app(int app)
 {
+    if(ui_app_external(app)) return ui_ext_windows(app);   /* janelas do compositor */
     int n = 0;
     for(int i = 0; i < g_n; i++) if(g_wins[i]->app == app) n++;
     return n;
@@ -491,6 +492,12 @@ void ui_open_app(const char * id, const char * arg)
 {
     int app = ui_app_index(id);
     if(app < 0) return;
+    if(ui_app_external(app)) {          /* Firefox, Discord...: processo proprio */
+        ui_popover_close();
+        if(arg && !strcmp(arg, "nova")) ui_ext_launch(app);
+        else ui_ext_click(app, false);
+        return;
+    }
     ui_win_t * cur = wm_find_app(app);
     if(cur && (!ui_apps[app].multi || !arg)) {
         wm_focus(cur);

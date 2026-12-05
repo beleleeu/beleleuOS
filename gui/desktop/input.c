@@ -8,6 +8,8 @@
  *  - atalhos passam por ui_key_hook antes de chegar ao LVGL
  *  - os indevs ficam em modo EVENTO: so sao lidos quando chega algo do kernel,
  *    entao a interface parada nao gasta CPU
+ *  - dentro do labwc (Wayland) o evdev fica com o compositor: wl.c entrega os
+ *    mesmos codigos de tecla/botao por input_feed_*, e o resto e igual
  */
 #include "ui.h"
 
@@ -40,6 +42,8 @@ static int32_t g_px, g_py;
 static bool g_left, g_left_prev, g_right;
 static bool g_moved;
 static int g_wheel;
+static bool g_wayland;              /* entradas vem de wl.c, nao do /dev/input */
+static bool g_ptr_dirty, g_kbd_dirty, g_ctx;
 
 /* teclado */
 static bool g_shift_l, g_shift_r, g_ctrl_l, g_ctrl_r, g_alt, g_altgr, g_meta_l, g_meta_r, g_caps;
@@ -353,9 +357,11 @@ static void kbd_read(lv_indev_t * in, lv_indev_data_t * data)
 
 lv_obj_t * beleleu_cursor_create(void);
 
+void input_use_wayland(void) { g_wayland = true; }
+
 void input_init(void)
 {
-    scan();
+    if(!g_wayland) scan();
     g_px = U.w / 2;
     g_py = U.h / 2;
     U.pointer = lv_indev_create();
@@ -424,10 +430,57 @@ static void do_context(void)
     }
 }
 
+/* --------------------------------------------- entradas vindas do Wayland */
+
+void input_feed_key(int code, int value)
+{
+    if(code < 0 || code >= BTN_MISC) return;
+    key_event((uint16_t)code, value);
+    g_kbd_dirty = true;
+}
+
+void input_feed_motion(int32_t x, int32_t y)
+{
+    g_px = LV_CLAMP(0, x, U.w - 1);
+    g_py = LV_CLAMP(0, y, U.h - 1);
+    g_moved = true;
+}
+
+void input_feed_button(int code, bool down)
+{
+    if(code == BTN_LEFT) {
+        g_left = down;
+        g_ptr_dirty = true;
+    }
+    else if(code == BTN_RIGHT) {
+        if(down && !g_right) g_ctx = true;
+        g_right = down;
+    }
+}
+
+void input_feed_wheel(int steps) { g_wheel += steps; }
+
+/* o ponteiro/teclado saiu da janela: nada pode ficar "apertado" */
+void input_feed_leave(bool keyboard)
+{
+    if(keyboard) {
+        g_shift_l = g_shift_r = g_ctrl_l = g_ctrl_r = g_alt = g_altgr = g_meta_l = g_meta_r = false;
+        g_meta_alone = false;
+        g_dead = 0;
+        return;
+    }
+    if(g_left) {
+        g_left = false;
+        g_ptr_dirty = true;
+    }
+    g_right = false;
+}
+
 void input_process(void)
 {
     struct input_event ev[64];
-    bool ptr_dirty = false, kbd_dirty = false, ctx = false;
+    bool ptr_dirty = g_ptr_dirty, kbd_dirty = g_kbd_dirty, ctx = g_ctx;
+    g_ptr_dirty = g_kbd_dirty = g_ctx = false;
     for(int i = 0; i < g_ndev; i++) {
         dev_t_ * d = &g_dev[i];
         for(;;) {
@@ -514,5 +567,11 @@ void input_set_keymap(int km) { LV_UNUSED(km); }
 void input_init(void) {}
 int input_fds(int * fds, int max) { LV_UNUSED(fds); LV_UNUSED(max); return 0; }
 void input_process(void) {}
+void input_use_wayland(void) {}
+void input_feed_key(int code, int value) { LV_UNUSED(code); LV_UNUSED(value); }
+void input_feed_motion(int32_t x, int32_t y) { LV_UNUSED(x); LV_UNUSED(y); }
+void input_feed_button(int code, bool down) { LV_UNUSED(code); LV_UNUSED(down); }
+void input_feed_wheel(int steps) { LV_UNUSED(steps); }
+void input_feed_leave(bool keyboard) { LV_UNUSED(keyboard); }
 
 #endif

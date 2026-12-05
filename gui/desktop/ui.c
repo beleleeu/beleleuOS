@@ -30,7 +30,7 @@ uint32_t UI_EVENT_CONTEXT;
 
 static const theme_t THEMES[] = {
     {   "escuro", "Escuro",
-        0x0E1116, 0x1B2029, 0x22324D, 0x352B42,
+        0x0A0D13, 0x151A24, 0x2152C8, 0x6A2DB0,
         0x161A20, 205,
         0x171B21, 0x1F242C,
         0x343C47,
@@ -40,7 +40,7 @@ static const theme_t THEMES[] = {
         0xE5484D,
     },
     {   "claro", "Claro",
-        0xF2F4F7, 0xD6DDE6, 0xBDD0E8, 0xE4D4E0,
+        0xEEF2F7, 0xD3DCE8, 0x9FC2F5, 0xEDBFDC,
         0xFBFCFD, 210,
         0xF8F9FB, 0xFFFFFF,
         0xC9D0DA,
@@ -155,7 +155,11 @@ void ui_styles_apply(void)
     /* com vidro liquido o fundo fica opaco aqui (o LVGL nao redesenha o que esta
      * atras e a sombra nao passa por baixo) e liquid.c pinta por cima o papel de
      * parede desfocado + a tinta translucida */
-    lv_style_set_bg_opa(&st_glass, glass && !ui_liquid_on() ? t->glass_opa : LV_OPA_COVER);
+    {
+        int go = t->glass_opa * (U.p.glass_opa < 40 ? 40 : U.p.glass_opa > 100 ? 100 : U.p.glass_opa) / 80;
+        if(go > 250) go = 250;
+        lv_style_set_bg_opa(&st_glass, glass && !ui_liquid_on() ? (lv_opa_t)go : LV_OPA_COVER);
+    }
     lv_style_set_border_color(&st_glass, C(t->edge));
     lv_style_set_border_width(&st_glass, 1);
 
@@ -271,6 +275,59 @@ lv_obj_t * ui_box(lv_obj_t * parent)
     lv_obj_remove_style_all(o);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE);
     return o;
+}
+
+/* Icone de app no estilo "vidro": quadrado arredondado (raio 26% do lado) com
+ * degrade vertical, borda clara de 1 px e, fora do modo Ultra leve, um brilho
+ * na metade de cima. O simbolo e branco com 52% do lado. Nao e clicavel: quem
+ * usa poe dentro de um botao. */
+lv_obj_t * ui_icon_tile(lv_obj_t * parent, const char * icon, uint32_t c1, uint32_t c2, int32_t size)
+{
+    lv_obj_t * t = ui_box(parent);
+    int32_t r = size * 26 / 100;
+    lv_obj_set_size(t, size, size);
+    lv_obj_set_style_radius(t, r, 0);
+    lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(t, C(c1), 0);
+    lv_obj_set_style_bg_grad_color(t, C(c2), 0);
+    lv_obj_set_style_bg_grad_dir(t, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_border_width(t, 1, 0);
+    lv_obj_set_style_border_color(t, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(t, LV_OPA_20, 0);
+    lv_obj_set_style_clip_corner(t, false, 0);
+    lv_obj_remove_flag(t, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(t, LV_OBJ_FLAG_EVENT_BUBBLE);
+    if(ui_glass_on() && size >= S(28)) {
+        lv_obj_t * sh = ui_box(t);
+        lv_obj_set_size(sh, size - 2, size / 2);
+        lv_obj_set_pos(sh, 0, 0);
+        lv_obj_set_style_radius(sh, r - 1, 0);
+        lv_obj_set_style_bg_opa(sh, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(sh, lv_color_white(), 0);
+        lv_obj_set_style_bg_main_opa(sh, 46, 0);
+        lv_obj_set_style_bg_grad_opa(sh, 0, 0);
+        lv_obj_set_style_bg_grad_dir(sh, LV_GRAD_DIR_VER, 0);
+        lv_obj_set_style_bg_grad_color(sh, lv_color_white(), 0);
+        lv_obj_add_flag(sh, LV_OBJ_FLAG_EVENT_BUBBLE);
+    }
+    if(ui_shadow_on() && size >= S(28)) {
+        lv_obj_set_style_shadow_width(t, size / 4, 0);
+        lv_obj_set_style_shadow_offset_y(t, size / 16, 0);
+        lv_obj_set_style_shadow_color(t, C(c2), 0);
+        lv_obj_set_style_shadow_opa(t, LV_OPA_40, 0);
+    }
+    lv_obj_t * l = lv_label_create(t);
+    lv_label_set_text(l, icon);
+    lv_obj_set_style_text_font(l, ui_font_icon(size * 52 / 100), 0);
+    lv_obj_set_style_text_color(l, lv_color_white(), 0);
+    lv_obj_center(l);
+    return t;
+}
+
+lv_obj_t * ui_app_tile(lv_obj_t * parent, int app, int32_t size)
+{
+    if(app < 0 || app >= ui_n_apps) return ui_icon_tile(parent, IC_BOX, 0x8A94A6, 0x4B5563, size);
+    return ui_icon_tile(parent, ui_apps[app].icon, ui_apps[app].c1, ui_apps[app].c2, size);
 }
 
 void ui_glass(lv_obj_t * o, int32_t radius)
@@ -440,25 +497,20 @@ lv_obj_t * ui_switch(lv_obj_t * parent, bool on, lv_event_cb_t cb, void * user)
 
 /* ----------------------------------------------------------- aplicativos */
 
-const app_t ui_apps[] = {
-    { "arquivos",  "Arquivos",              IC_FOLDER,   app_files,    640, 420, true,  true },
-    { "terminal",  "Terminal",              IC_TERMINAL, app_terminal, 680, 420, true,  true },
-    { "notas",     "Bloco de notas",        IC_NOTE,     app_notes,    600, 420, true,  true },
-    { "calc",      "Calculadora",           IC_CALC,     app_calc,     300, 420, false, true },
-    { "imagens",   "Imagens",               IC_IMAGE,    app_viewer,   640, 460, true,  true },
-    { "monitor",   "Monitor do sistema",    IC_CHART,    app_monitor,  560, 420, false, true },
-    { "tarefas",   "Tarefas",               IC_TASKS,    app_tasks,    600, 440, false, true },
-    { "ajustes",   "Ajustes",               IC_SLIDERS,  app_settings, 640, 470, false, true },
-    { "sobre",     "Sobre este computador", IC_INFO,     app_about,    520, 440, false, true },
+const app_t ui_builtin_apps[] = {
+    { "arquivos",  "Arquivos",              IC_FOLDER,   app_files,    640, 420, true,  true, 0x5AA9FF, 0x1F6FEB },
+    { "terminal",  "Terminal",              IC_TERMINAL, app_terminal, 680, 420, true,  true, 0x4A5565, 0x1A1F27 },
+    { "notas",     "Bloco de notas",        IC_NOTE,     app_notes,    600, 420, true,  true, 0xFFD15C, 0xF29D0A },
+    { "calc",      "Calculadora",           IC_CALC,     app_calc,     300, 420, false, true, 0xFF9F5A, 0xE8590C },
+    { "imagens",   "Imagens",               IC_IMAGE,    app_viewer,   640, 460, true,  true, 0xFF7EB6, 0xD6336C },
+    { "monitor",   "Monitor do sistema",    IC_CHART,    app_monitor,  560, 420, false, true, 0x3EE0B5, 0x0F9D7A },
+    { "tarefas",   "Tarefas",               IC_TASKS,    app_tasks,    600, 440, false, true, 0xFF7A7A, 0xD9363E },
+    { "ajustes",   "Ajustes",               IC_SLIDERS,  app_settings, 640, 470, false, true, 0xA7B0BE, 0x5B6575 },
+    { "loja",      "Loja",                  IC_STORE,    app_store,    720, 500, false, true, 0xB98CFF, 0x6E3FE0 },
+    { "sobre",     "Sobre este computador", IC_INFO,     app_about,    520, 440, false, true, 0x5CD0FF, 0x0A84C8 },
 };
-const int ui_n_apps = (int)(sizeof(ui_apps) / sizeof(ui_apps[0]));
+const int ui_n_builtin_apps = (int)(sizeof(ui_builtin_apps) / sizeof(ui_builtin_apps[0]));
 
-int ui_app_index(const char * id)
-{
-    for(int i = 0; i < ui_n_apps; i++)
-        if(!strcmp(ui_apps[i].id, id)) return i;
-    return -1;
-}
 
 /* ---------------------------------------------------------- preferencias */
 
@@ -485,6 +537,8 @@ static void prefs_defaults(void)
     U.p.wallpaper = WALL_GRADIENT;
     U.p.icon_size = 1;
     U.p.dock_size = 1;
+    U.p.dock_mag = 1;
+    U.p.glass_opa = 80;
     U.p.anim_speed = 2;
     U.p.liquid = LIQUID_FULL; /* so vale fora do Ultra leve */
     U.p.scale = 100;
@@ -492,9 +546,12 @@ static void prefs_defaults(void)
     U.p.keymap = 1;          /* teclado brasileiro */
     U.p.autologin = true;
     snprintf(U.p.autologin_user, sizeof U.p.autologin_user, "beleleu");
-    const char * def[] = { "arquivos", "terminal", "notas", "monitor", "ajustes" };
-    for(int i = 0; i < 5; i++) snprintf(U.p.pins[i], sizeof U.p.pins[i], "%s", def[i]);
-    U.p.n_pins = 5;
+    const char * def[] = { "arquivos", "terminal", "loja", "notas", "monitor", "ajustes" };
+    for(int i = 0; i < 6; i++) {
+        snprintf(U.p.pins[U.p.n_pins++], sizeof U.p.pins[0], "%s", def[i]);
+        /* navegador instalado (Debian): logo depois de Arquivos */
+        if(i == 0 && ui_app_index("firefox") >= 0) snprintf(U.p.pins[U.p.n_pins++], sizeof U.p.pins[0], "firefox");
+    }
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -502,6 +559,7 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v;
 void prefs_load(void)
 {
     char path[300], line[300];
+    ui_apps_init();          /* os pinos so valem para apps que existem */
     prefs_defaults();
     snprintf(path, sizeof path, "%s/ui.conf", ui_conf_dir());
     FILE * f = fopen(path, "r");
@@ -529,6 +587,8 @@ void prefs_load(void)
         else if(!strcmp(k, "icones")) U.p.icon_size = clampi(n, 0, 2);
         else if(!strcmp(k, "dock")) U.p.dock_size = clampi(n, 0, 2);
         else if(!strcmp(k, "dock_auto")) U.p.dock_autohide = n != 0;
+        else if(!strcmp(k, "dock_ampliar")) U.p.dock_mag = clampi(n, 0, 2);
+        else if(!strcmp(k, "vidro_opacidade")) U.p.glass_opa = clampi(n, 40, 100);
         else if(!strcmp(k, "vidro")) U.p.liquid = clampi(n, LIQUID_OFF, LIQUID_FULL);
         else if(!strcmp(k, "vidro_liquido")) U.p.liquid = n ? LIQUID_FULL : LIQUID_OFF; /* chave antiga */
         else if(!strcmp(k, "animacao")) U.p.anim_speed = clampi(n, 0, 3);
@@ -571,6 +631,8 @@ void prefs_save(void)
     fprintf(f, "icones=%d\n", U.p.icon_size);
     fprintf(f, "dock=%d\n", U.p.dock_size);
     fprintf(f, "dock_auto=%d\n", U.p.dock_autohide);
+    fprintf(f, "dock_ampliar=%d\n", U.p.dock_mag);
+    fprintf(f, "vidro_opacidade=%d\n", U.p.glass_opa);
     fprintf(f, "vidro=%d\n", U.p.liquid);
     fprintf(f, "animacao=%d\n", U.p.anim_speed);
     fprintf(f, "escala=%d\n", U.p.scale);

@@ -9,4 +9,8 @@ lv_obj_t * beleleu_cursor_create(void);
  * aplica LV_STATE_HOVERED no objeto clicavel sob o ponteiro. */
 void beleleu_cursor_update(lv_indev_t * indev);
 
+/* Wayland: o ponteiro saiu/entrou na janela da interface (o compositor
+ * desenha o cursor dele fora dela). */
+void beleleu_cursor_show(bool show);
+
 #endif
