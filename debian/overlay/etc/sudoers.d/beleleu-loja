@@ -1,0 +1,3 @@
+# Loja do beleleuOS: instalar/remover os apps da lista fixa de
+# /usr/lib/beleleu/beleleu-pkg sem pedir senha. Nada alem desse script.
+beleleu ALL=(root) NOPASSWD: /usr/lib/beleleu/beleleu-pkg

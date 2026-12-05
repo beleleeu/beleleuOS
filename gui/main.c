@@ -10,6 +10,9 @@
  *   BELELEU_INPUT=/dev/input/eventN  forca o apontador
  *   BELELEU_MODE=1280x720            forca a resolucao (senao a de Ajustes > Tela)
  *   BELELEU_CONF_DIR=/caminho        onde fica ui.conf (padrao /etc/beleleu)
+ *   WAYLAND_DISPLAY                  com ele (e compilado com Wayland) a GUI vira
+ *                                    a area de trabalho dentro do labwc (Debian)
+ *   BELELEU_FORCE_DRM=1              ignora o Wayland e usa o DRM direto
  *
  * Sair para o terminal: Ctrl+Alt+Backspace ou menu > Sair para o terminal.
  *
@@ -17,6 +20,7 @@
  *   0  saida pedida pelo usuario
  *   2  nenhuma placa DRM utilizavel
  *   3  o DRM nao apresentou nenhum quadro em 5 s
+ *   4  a conexao com o compositor Wayland caiu
  *   10 reiniciar a interface (mudanca de resolucao)
  */
 #include "lvgl.h"
@@ -48,6 +52,9 @@
 
 #include "cursor.h"
 #include "desktop/ui.h"
+#ifdef BELELEU_WAYLAND
+#include "wl.h"
+#endif
 
 /* ------------------------------------------------------------------ log */
 
@@ -272,40 +279,67 @@ int main(int argc, char ** argv)
     const char * env_mode = getenv("BELELEU_MODE");
     snprintf(g_want_mode, sizeof g_want_mode, "%s", env_mode && *env_mode ? env_mode : U.p.mode);
 
-    const char * card = drm_pick(info_only);
-    if(info_only) {
-        input_init();   /* lista as entradas no stderr */
-        return card ? 0 : 2;
-    }
-    if(!card) {
-        glog("ERRO: nenhuma placa DRM utilizavel (conector conectado + plano XRGB8888 + atomic)");
-        return 2;
+    bool use_wl = false;
+#ifdef BELELEU_WAYLAND
+    const char * wd = getenv("WAYLAND_DISPLAY");
+    const char * fd_ = getenv("BELELEU_FORCE_DRM");
+    use_wl = !info_only && wd && *wd && !(fd_ && *fd_ && strcmp(fd_, "0"));
+#endif
+
+    const char * card = NULL;
+    if(!use_wl) {
+        card = drm_pick(info_only);
+        if(info_only) {
+            input_init();   /* lista as entradas no stderr */
+            return card ? 0 : 2;
+        }
+        if(!card) {
+            glog("ERRO: nenhuma placa DRM utilizavel (conector conectado + plano XRGB8888 + atomic)");
+            return 2;
+        }
     }
 
     lv_init();
     lv_log_register_print_cb(lvgl_log_cb);
     UI_EVENT_CONTEXT = lv_event_register_id();
 
-    lv_display_t * disp = lv_linux_drm_create();
-    if(!disp) {
-        glog("ERRO: lv_linux_drm_create falhou");
-        return 2;
-    }
-    lv_linux_drm_set_file(disp, card, -1);
-    if(lv_display_get_buf_active(disp) == NULL) {
-        if(g_want_mode[0]) {
-            /* o modo escolhido nao funcionou: esquece e reinicia no automatico */
-            glog("ERRO: modo %s falhou; voltando para a resolucao automatica", g_want_mode);
-            U.p.mode[0] = 0;
-            prefs_save();
-            return 10;
+    lv_display_t * disp = NULL;
+    if(use_wl) {
+#ifdef BELELEU_WAYLAND
+        int32_t ww, wh;
+        if(!wlb_connect(&ww, &wh) || !(disp = wlb_display_create())) {
+            glog("ERRO: nao foi possivel usar o compositor Wayland (%s)", wd);
+            return 2;
         }
-        glog("ERRO: lv_linux_drm_set_file falhou (sem buffers DRM)");
-        return 2;
+        U.wayland = true;
+        U.n_modes = 0;
+        input_use_wayland();
+        glog("tela %dx%d no compositor Wayland %s", (int)ww, (int)wh, wd);
+#endif
+    }
+    else {
+        disp = lv_linux_drm_create();
+        if(!disp) {
+            glog("ERRO: lv_linux_drm_create falhou");
+            return 2;
+        }
+        lv_linux_drm_set_file(disp, card, -1);
+        if(lv_display_get_buf_active(disp) == NULL) {
+            if(g_want_mode[0]) {
+                /* o modo escolhido nao funcionou: esquece e reinicia no automatico */
+                glog("ERRO: modo %s falhou; voltando para a resolucao automatica", g_want_mode);
+                U.p.mode[0] = 0;
+                prefs_save();
+                return 10;
+            }
+            glog("ERRO: lv_linux_drm_set_file falhou (sem buffers DRM)");
+            return 2;
+        }
+        glog("tela %dx%d em %s", (int)lv_display_get_horizontal_resolution(disp),
+             (int)lv_display_get_vertical_resolution(disp), card);
     }
     U.w = lv_display_get_horizontal_resolution(disp);
     U.h = lv_display_get_vertical_resolution(disp);
-    glog("tela %dx%d em %s", (int)U.w, (int)U.h, card);
     lv_display_add_event_cb(disp, disp_event_cb, LV_EVENT_ALL, NULL);
 
     hw_detect();
@@ -314,7 +348,7 @@ int main(int argc, char ** argv)
     ui_fonts_pick();
     ui_styles_apply();
     input_init();
-    tty_kbd_off();
+    if(!U.wayland) tty_kbd_off();     /* no labwc o tty ja e dele */
     login_show();
     glog("interface carregada");   /* marcador usado por test-iso.sh */
 
@@ -329,11 +363,30 @@ int main(int argc, char ** argv)
         struct pollfd pf[32];
         int fds[32];
         int n = input_fds(fds, 16);
-        n += term_fds(fds + n, 32 - n);
+        n += term_fds(fds + n, 31 - n);   /* deixa uma vaga para o Wayland */
         for(int i = 0; i < n; i++) pf[i] = (struct pollfd){ .fd = fds[i], .events = POLLIN };
         int timeout = idle == LV_NO_TIMER_READY ? 100 : (int)LV_MIN(idle, 100u);
+#ifdef BELELEU_WAYLAND
+        int wl_i = -1;
+        if(U.wayland) {
+            wlb_before_poll();
+            wl_i = n++;
+            pf[wl_i] = (struct pollfd){ .fd = wlb_fd(), .events = POLLIN };
+            timeout = wlb_timeout(timeout);
+        }
+#endif
         if(timeout < 1) timeout = 1;
         poll(pf, (nfds_t)n, timeout);
+#ifdef BELELEU_WAYLAND
+        if(wl_i >= 0) {
+            wlb_after_poll(pf[wl_i].revents != 0);
+            if(wlb_lost()) {
+                glog("ERRO: a conexao com o compositor Wayland caiu");
+                code = 4;
+                break;
+            }
+        }
+#endif
 
         input_process();
         term_poll();

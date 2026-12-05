@@ -390,7 +390,9 @@ static void build_screen(set_t * s, lv_obj_t * c)
         lv_obj_set_user_data(b, U.modes[i]);
         if(!strcmp(U.modes[i], U.p.mode)) lv_obj_add_state(b, LV_STATE_CHECKED);
     }
-    if(!U.n_modes) ui_text(g, "A placa de vídeo não informou outros modos.", true);
+    if(!U.n_modes)
+        ui_text(g, U.wayland ? "A resolução é a do monitor, escolhida pelo labwc."
+                             : "A placa de vídeo não informou outros modos.", true);
 
     g = group_box(c, "Escala da interface", "Aumenta textos, botões e janelas.");
     static const char * const sn[] = { "100%", "125%", "150%", "175%" };

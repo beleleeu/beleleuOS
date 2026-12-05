@@ -1,0 +1,9 @@
+# Lido pelo labwc (nao e shell): VARIAVEL=valor
+XKB_DEFAULT_LAYOUT=br
+XKB_DEFAULT_MODEL=abnt2
+# apps Qt/GTK/Firefox/Electron em Wayland nativo quando possivel
+MOZ_ENABLE_WAYLAND=1
+QT_QPA_PLATFORM=wayland;xcb
+GDK_BACKEND=wayland,x11
+ELECTRON_OZONE_PLATFORM_HINT=auto
+XDG_CURRENT_DESKTOP=labwc:wlroots

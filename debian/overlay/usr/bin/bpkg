@@ -1,0 +1,68 @@
+#!/bin/sh
+# bpkg (Debian) - o que a Loja do beleleuOS chama no Debian
+#
+# Mesma interface do bpkg do beleleuOS BusyBox (a Loja nao muda):
+#   bpkg update [--local]   lista de apps em /opt/bpkg/index (+ apt-get update)
+#   bpkg list               lista os apps
+#   bpkg install ID         instala (pede ao beleleu-pkg, via sudo sem senha)
+#   bpkg remove ID          remove
+#
+# Os apps vem de /usr/share/beleleu/loja.tsv; "instalado" e o que o dpkg diz,
+# marcado em /opt/apps/ID/.version (que a Loja le).
+
+CAT=/usr/share/beleleu/loja.tsv
+DB=/opt/bpkg
+APPS=/opt/apps
+INDEX=$DB/index
+HELPER=/usr/lib/beleleu/beleleu-pkg
+TAB=$(printf '\t')
+
+die() { echo "bpkg: $*" >&2; exit 1; }
+
+# marca/desmarca cada app conforme o dpkg
+sync_marks() {
+    grep -v '^#' "$INDEX" | while IFS="$TAB" read -r name ver _rest; do
+        [ -n "$name" ] || continue
+        main=$("$HELPER" main "$name" 2>/dev/null) || continue
+        st=$(dpkg-query -W -f='${db:Status-Status}' "$main" 2>/dev/null)
+        if [ "$st" = installed ]; then
+            mkdir -p "$APPS/$name" && printf '%s\n' "$ver" > "$APPS/$name/.version"
+        else
+            rm -rf "${APPS:?}/$name"
+        fi
+    done
+}
+
+known() { grep -v '^#' "$INDEX" 2>/dev/null | cut -f1 | grep -qx "$1"; }
+
+mkdir -p "$DB" "$APPS" 2>/dev/null
+[ -w "$DB" ] && [ -w "$APPS" ] || die "sem permissão em $DB / $APPS"
+
+case "${1:-}" in
+    update)
+        grep -v '^#' "$CAT" > "$INDEX.novo" && mv "$INDEX.novo" "$INDEX" || die "não li $CAT"
+        if [ "${2:-}" != --local ]; then
+            sudo -n "$HELPER" refresh || echo "Aviso: não deu para atualizar as listas do Debian (sem internet?)"
+        fi
+        sync_marks
+        ;;
+    list)
+        [ -s "$INDEX" ] || "$0" update --local
+        grep -v '^#' "$INDEX" | cut -f1,7
+        ;;
+    install|remove)
+        [ -n "${2:-}" ] || die "uso: bpkg $1 APP"
+        [ -s "$INDEX" ] || "$0" update --local
+        known "$2" || die "$2 não está na Loja"
+        sudo -n -l "$HELPER" >/dev/null 2>&1 \
+            || die "sem permissão para instalar (falta a regra /etc/sudoers.d/beleleu-loja)"
+        sudo -n "$HELPER" "$1" "$2"
+        rc=$?
+        sync_marks
+        exit $rc
+        ;;
+    *)
+        echo "uso: bpkg update [--local] | list | install APP | remove APP"
+        exit 2
+        ;;
+esac

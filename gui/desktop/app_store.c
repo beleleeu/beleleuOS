@@ -5,7 +5,8 @@
  * baixou (/opt/bpkg/index) e o que esta instalado (/opt/apps/NOME/.version),
  * e roda "bpkg update|install|remove" num processo filho, como o usuario da
  * sessao, lendo a saida por um pipe sem travar a interface (timer de 150 ms).
- * "Abrir" leva o programa para uma janela do Terminal.
+ * "Abrir" leva o programa para uma janela do Terminal; no Debian os apps
+ * graficos (comando "app:ID", ex. app:firefox) abrem como janela propria.
  */
 #include "ui.h"
 
@@ -34,9 +35,9 @@ typedef struct {
     char inst[24];           /* versao instalada ("" = nao) */
 } pkg_t;
 
-enum { CAT_ALL, CAT_GAMES, CAT_DEV, CAT_SYS, CAT_NET, CAT_INSTALLED, N_CAT };
-static const char * const cat_label[N_CAT] = { "Tudo", "Jogos", "Programação", "Sistema", "Internet", "Instalados" };
-static const char * const cat_key[N_CAT] = { NULL, "Jogos", "Programacao", "Sistema", "Internet", NULL };
+enum { CAT_ALL, CAT_NET, CAT_MEDIA, CAT_GAMES, CAT_DEV, CAT_SYS, CAT_INSTALLED, N_CAT };
+static const char * const cat_label[N_CAT] = { "Tudo", "Internet", "Mídia", "Jogos", "Programação", "Sistema", "Instalados" };
+static const char * const cat_key[N_CAT] = { NULL, "Internet", "Midia", "Jogos", "Programacao", "Sistema", NULL };
 
 typedef struct {
     ui_win_t * w;
@@ -89,6 +90,10 @@ static bool split_line(char * line, pkg_t * p)
 #ifndef __linux__
 /* previa no Windows: um indice de exemplo para ver o layout */
 static const char * demo_index =
+    /* como no Debian (debian/overlay/usr/share/beleleu/loja.tsv) */
+    "firefox\tDebian\t0\t-\tInternet\tapp:firefox\tFirefox\tNavegador da Mozilla (Firefox ESR do Debian), em portugu\xc3\xaas\n"
+    "discord\toficial\t0\t-\tInternet\tapp:discord\tDiscord\tChat de voz, v\xc3\xad" "deo e texto. Baixado do site oficial (discord.com)\n"
+    "spotify\toficial\t0\t-\tMidia\tapp:spotify\tSpotify\tM\xc3\xbasicas e podcasts, do reposit\xc3\xb3rio oficial do Spotify\n"
     "2048\t1.0\t30418\tx\tJogos\t2048\t2048\tJunte numeros iguais ate chegar a 2048 (com desfazer)\n"
     "beleleufetch\t1.0\t1049\tx\tSistema\tbeleleufetch\tbeleleufetch\tMostra o sistema, memoria, IP e pacotes ao lado do logo\n"
     "campo-minado\t1.0\t18969\tx\tJogos\tcampo-minado medio\tCampo minado\tAche as bombas: facil, medio ou dificil\n"
@@ -96,7 +101,7 @@ static const char * demo_index =
     "cobrinha\t1.0\t30036\tx\tJogos\tcobrinha\tCobrinha\tJogo da cobrinha: coma as frutas sem bater na parede\n"
     "lua\t5.4.7\t293957\tx\tProgramacao\tlua\tLua\tLinguagem Lua 5.4.7 (lua e luac): leve, rapida, otima para aprender\n"
     "sqlite\t3.54.1\t817092\tx\tProgramacao\tsqlite3\tSQLite\tBanco de dados SQL num arquivo so (sqlite3 3.54.1)\n";
-static char demo_inst[MAXPKG][24];
+static char demo_inst[MAXPKG][24] = { "Debian" };   /* Firefox ja vem instalado */
 #endif
 
 static void load(store_t * s)
@@ -195,7 +200,12 @@ static void op_done(store_t * s, int code)
     }
     else if(!strcmp(s->op, "install")) {
         snprintf(t, sizeof t, ok ? "%s instalado" : "%s não foi instalado", nm);
-        snprintf(m, sizeof m, "%s", ok ? "Abra pela Loja ou digite o comando no Terminal." : s->last);
+        bool gui_app = false;
+        for(int i = 0; i < s->n; i++)
+            if(!strcmp(s->p[i].name, s->op_pkg)) gui_app = !strncmp(s->p[i].run, "app:", 4);
+        if(ok && ui_apps_rescan()) shell_dock_refresh();   /* entra no menu de apps na hora */
+        snprintf(m, sizeof m, "%s", !ok ? s->last : gui_app ? "Já está no menu de apps."
+                                                         : "Abra pela Loja ou digite o comando no Terminal.");
     }
     else {
         snprintf(t, sizeof t, ok ? "%s removido" : "%s não foi removido", nm);
@@ -358,6 +368,12 @@ static void open_cb(lv_event_t * e)
     store_t * s = g_store;
     if(!s) return;
     const pkg_t * p = lv_event_get_user_data(e);
+    if(!strncmp(p->run, "app:", 4)) {
+        if(ui_app_index(p->run + 4) < 0) ui_apps_rescan();
+        if(ui_app_index(p->run + 4) >= 0) ui_open_app(p->run + 4, NULL);
+        else ui_notify(IC_WARN, "Não encontrei o programa", "Ele parece instalado, mas o executável não está no sistema.");
+        return;
+    }
     if(!safe_cmd(p->run)) {
         ui_notify(IC_WARN, "Comando inválido", "O repositório mandou um comando que a Loja não executa.");
         return;
@@ -401,6 +417,7 @@ static const char * cat_icon(const char * cat)
     if(!strcmp(cat, "Programacao")) return IC_TERMINAL;
     if(!strcmp(cat, "Sistema")) return IC_CPU;
     if(!strcmp(cat, "Internet")) return IC_WIFI;
+    if(!strcmp(cat, "Midia")) return IC_PLAY;
     return IC_BOX;
 }
 
@@ -429,18 +446,33 @@ static void card(store_t * s, pkg_t * p)
     lv_obj_set_style_text_font(il, ui_font_icon(S(20)), 0);
     lv_obj_set_style_text_color(il, p->inst[0] ? C(ui_on_accent()) : C(ui_accent()), 0);
     lv_obj_center(il);
+    /* apps conhecidos (Firefox, Discord...): o icone e as cores deles */
+    const char * aic;
+    uint32_t c1, c2;
+    if(!strncmp(p->run, "app:", 4) && ui_ext_catalog(p->run + 4, NULL, &aic, &c1, &c2)) {
+        lv_obj_set_style_bg_color(ic, C(c1), 0);
+        lv_obj_set_style_bg_grad_color(ic, C(c2), 0);
+        lv_obj_set_style_bg_grad_dir(ic, LV_GRAD_DIR_VER, 0);
+        lv_obj_set_style_bg_opa(ic, LV_OPA_COVER, 0);
+        lv_label_set_text(il, aic);
+        lv_obj_set_style_text_color(il, lv_color_white(), 0);
+    }
 
     lv_obj_t * mid = ui_col(c, S(2));
     lv_obj_set_flex_grow(mid, 1);
     lv_obj_t * tl = ui_label(mid, p->title, U.f_semi, TX_NORMAL);
     lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);
     lv_obj_set_width(tl, lv_pct(100));
-    char meta[120], sz[24];
-    human_size((unsigned long long)p->size, sz, sizeof sz);
+    char meta[120], sz[32] = "";
+    if(p->size > 0) {
+        snprintf(sz, sizeof sz, " · ");
+        size_t l = strlen(sz);
+        human_size((unsigned long long)p->size, sz + l, sizeof sz - l);
+    }
     if(p->inst[0] && strcmp(p->inst, p->ver))
-        snprintf(meta, sizeof meta, "%s · versão %s (instalada %s) · %s", cat_name(p->cat), p->ver, p->inst, sz);
+        snprintf(meta, sizeof meta, "%s · versão %s (instalada %s)%s", cat_name(p->cat), p->ver, p->inst, sz);
     else
-        snprintf(meta, sizeof meta, "%s · versão %s · %s%s", cat_name(p->cat), p->ver, sz, p->inst[0] ? " · instalado" : "");
+        snprintf(meta, sizeof meta, "%s · versão %s%s%s", cat_name(p->cat), p->ver, sz, p->inst[0] ? " · instalado" : "");
     lv_obj_t * ml = ui_label(mid, meta, U.f_small, TX_DIM);
     lv_label_set_long_mode(ml, LV_LABEL_LONG_DOT);
     lv_obj_set_width(ml, lv_pct(100));

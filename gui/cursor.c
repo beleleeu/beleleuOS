@@ -151,6 +151,13 @@ static lv_obj_t * hover_target(lv_point_t * p)
     return o;
 }
 
+void beleleu_cursor_show(bool show)
+{
+    if(!g_img) return;
+    if(show) lv_obj_remove_flag(g_img, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(g_img, LV_OBJ_FLAG_HIDDEN);
+}
+
 void beleleu_cursor_update(lv_indev_t * indev)
 {
     static lv_point_t last = { INT32_MIN, INT32_MIN };

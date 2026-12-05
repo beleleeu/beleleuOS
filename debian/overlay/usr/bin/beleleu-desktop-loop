@@ -1,0 +1,30 @@
+#!/bin/sh
+# beleleu-desktop-loop - mantem a interface do beleleuOS aberta dentro do labwc
+#
+# Codigos de saida do beleleuOS_GUI:
+#   0  o usuario pediu para sair (Encerrar sessao / Sair para o modo texto)
+#      -> fecha o labwc e volta ao terminal do tty1
+#   10 reiniciar a interface (ex.: a resolucao mudou)
+#   outro: caiu -> abre de novo (ate 5 quedas em 1 minuto, depois desiste
+#      e fecha o labwc para nao ficar uma tela vazia)
+
+crashes=0
+window_start=$(date +%s)
+while :; do
+    /usr/bin/beleleuOS_GUI
+    rc=$?
+    case $rc in
+        0)  break ;;
+        10) continue ;;
+    esac
+    now=$(date +%s)
+    if [ $((now - window_start)) -gt 60 ]; then
+        window_start=$now
+        crashes=0
+    fi
+    crashes=$((crashes + 1))
+    echo "beleleuOS_GUI saiu com $rc (queda $crashes)" >&2
+    [ $crashes -ge 5 ] && break
+    sleep 1
+done
+labwc --exit

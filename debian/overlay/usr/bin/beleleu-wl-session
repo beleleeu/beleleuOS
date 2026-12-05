@@ -1,0 +1,41 @@
+#!/bin/sh
+# beleleu-wl-session - abre o labwc com a interface do beleleuOS (Debian)
+#
+# Chamado pelo /etc/profile.d/beleleu-session.sh no login automatico do tty1.
+# Para voltar ao modo grafico depois de "Sair para o modo texto": rode
+#   beleleu-wl-session
+#
+# Ao sair (ou se o labwc nao abrir) fica o shell do tty1: o profile.d nao
+# chama de novo, entao um problema de video nao vira laco infinito.
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=labwc:wlroots
+export BELELEU_CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/beleleu"
+# poweroff/reboot e nmcli moram em /usr/sbin (via logind/polkit no usuario)
+case ":$PATH:" in *:/usr/sbin:*) ;; *) export PATH="$PATH:/usr/sbin:/sbin" ;; esac
+
+if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ]; then
+    echo "beleleu-wl-session: sem XDG_RUNTIME_DIR (a sessao do logind nao subiu?)" >&2
+    exit 1
+fi
+
+# configuracao do labwc numa pasta que a interface pode regravar
+# (rc.xml com as margens da barra e da dock)
+BELELEU_LABWC_DIR="$XDG_RUNTIME_DIR/beleleu-labwc"
+export BELELEU_LABWC_DIR
+mkdir -p "$BELELEU_LABWC_DIR" "$BELELEU_CONF_DIR"
+for f in autostart environment themerc-override; do
+    cp -f "/usr/share/beleleu/labwc/$f" "$BELELEU_LABWC_DIR/$f"
+done
+# margens iniciais (a interface corrige assim que abre)
+sed -e 's/@TOP@/30/' -e 's/@BOTTOM@/80/' /usr/share/beleleu/labwc/rc.xml > "$BELELEU_LABWC_DIR/rc.xml"
+# ajustes do proprio usuario, se existirem, vencem (ex.: outro layout de teclado)
+[ -f "$HOME/.config/labwc/environment" ] && cat "$HOME/.config/labwc/environment" >> "$BELELEU_LABWC_DIR/environment"
+
+t0=$(date +%s)
+labwc -C "$BELELEU_LABWC_DIR" >"$XDG_RUNTIME_DIR/labwc.log" 2>&1
+rc=$?
+if [ $rc -ne 0 ] && [ $(( $(date +%s) - t0 )) -lt 10 ]; then
+    echo "O labwc fechou com erro ($rc) logo ao abrir. Log: $XDG_RUNTIME_DIR/labwc.log"
+fi
+exit $rc

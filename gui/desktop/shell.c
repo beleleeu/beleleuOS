@@ -375,10 +375,12 @@ static int net_list(net_if_t * out, int max)
 static void dhcp_cb(lv_event_t * e)
 {
     const char * ifn = lv_event_get_user_data(e);
-    char * argv[] = { "udhcpc", "-i", (char *)ifn, "-n", "-q", "-t", "4", NULL };
+    /* Debian: quem cuida da rede e o NetworkManager */
+    char * nm[] = { "nmcli", "device", "connect", (char *)ifn, NULL };
+    char * bb[] = { "udhcpc", "-i", (char *)ifn, "-n", "-q", "-t", "4", NULL };
     ui_popover_close();
-    ui_notify(IC_WIRED, "Rede", "Pedindo endereço ao roteador (DHCP)...");
-    run_argv(argv, false);
+    ui_notify(IC_WIRED, "Rede", U.wayland ? "Reconectando pelo NetworkManager..." : "Pedindo endereço ao roteador (DHCP)...");
+    if(run_argv(U.wayland ? nm : bb, false) != 0) ui_notify(IC_WARN, "Rede", "Não foi possível pedir o endereço.");
 }
 
 static void net_click_cb(lv_event_t * e)
@@ -403,8 +405,10 @@ static void net_click_cb(lv_event_t * e)
         ui_label(box, t, U.f_small, TX_DIM);
         snprintf(t, sizeof t, "MAC: %s", ifs[i].mac);
         ui_label(box, t, U.f_small, TX_DIM);
-        if(ifs[i].wireless) ui_label(box, "Wi-Fi ainda não tem configuração pela interface.", U.f_small, TX_DIM);
-        ui_menu_row(p, IC_SYNC, "Renovar endereço (DHCP)", dhcp_cb, ifs[i].name);
+        if(ifs[i].wireless)
+            ui_label(box, U.wayland ? "Wi-Fi: no Terminal, rode nmtui para escolher a rede."
+                                    : "Wi-Fi ainda não tem configuração pela interface.", U.f_small, TX_DIM);
+        ui_menu_row(p, IC_SYNC, U.wayland ? "Reconectar" : "Renovar endereço (DHCP)", dhcp_cb, ifs[i].name);
     }
     ui_popover_fit();
 }
@@ -744,6 +748,10 @@ static void start_cb(lv_event_t * e)
 static void dock_click_cb(lv_event_t * e)
 {
     int app = (int)(intptr_t)lv_event_get_user_data(e);
+    if(ui_app_external(app)) {
+        ui_ext_click(app, true);
+        return;
+    }
     ui_win_t * w = wm_find_app(app);
     if(!w) {
         ui_open_app(ui_apps[app].id, NULL);
@@ -759,6 +767,10 @@ static void ctx_new_win(void * u) { LV_UNUSED(u); ui_open_app(ui_apps[g_ctx_app]
 static void ctx_close_all(void * u)
 {
     LV_UNUSED(u);
+    if(ui_app_external(g_ctx_app)) {
+        ui_ext_close(g_ctx_app);
+        return;
+    }
     ui_win_t * list[32];
     int n = wm_list(list, 32);
     for(int i = n - 1; i >= 0; i--)
@@ -773,8 +785,12 @@ static void dock_ctx_cb(lv_event_t * e)
     menu_item_t items[4];
     int n = 0;
     bool open = wm_count_app(g_ctx_app) > 0;
-    if(!open || ui_apps[g_ctx_app].multi) items[n++] = (menu_item_t){ IC_PLUS, open ? "Nova janela" : "Abrir", ctx_new_win, NULL, false };
-    items[n++] = (menu_item_t){ IC_DOTS, ui_is_pinned(ui_apps[g_ctx_app].id) ? "Remover da dock" : "Manter na dock", ctx_pin, NULL, false };
+    /* app externo sem comando conhecido (so a janela): nao da para abrir nem fixar */
+    bool can_open = !ui_app_external(g_ctx_app) || ui_apps[g_ctx_app].exec;
+    if(can_open && (!open || ui_apps[g_ctx_app].multi))
+        items[n++] = (menu_item_t){ IC_PLUS, open ? "Nova janela" : "Abrir", ctx_new_win, NULL, false };
+    if(can_open)
+        items[n++] = (menu_item_t){ IC_DOTS, ui_is_pinned(ui_apps[g_ctx_app].id) ? "Remover da dock" : "Manter na dock", ctx_pin, NULL, false };
     if(open) items[n++] = (menu_item_t){ IC_CLOSE, "Fechar", ctx_close_all, NULL, true };
     ui_context_menu(pt->x, pt->y - S(40) * n - S(20), items, n);
 }
@@ -805,12 +821,18 @@ static void dock_add(int app)
     /* ponto embaixo: aberto (claro), em foco (traco no destaque), so minimizado (vazado) */
     int nwin = wm_count_app(app);
     if(nwin) {
-        ui_win_t * w = wm_find_app(app);
-        bool active = w && w == wm_active() && !w->minimized;
-        bool all_min = true;
-        ui_win_t * list[32];
-        int n = wm_list(list, 32);
-        for(int i = 0; i < n; i++) if(list[i]->app == app && !list[i]->minimized) all_min = false;
+        bool active, all_min = true;
+        if(ui_app_external(app)) {
+            active = ui_ext_active(app);
+            all_min = ui_ext_all_minimized(app);
+        }
+        else {
+            ui_win_t * w = wm_find_app(app);
+            active = w && w == wm_active() && !w->minimized;
+            ui_win_t * list[32];
+            int n = wm_list(list, 32);
+            for(int i = 0; i < n; i++) if(list[i]->app == app && !list[i]->minimized) all_min = false;
+        }
         lv_obj_t * ind = ui_box(b);
         lv_obj_set_size(ind, active ? S(14) : S(5), S(5));
         lv_obj_set_style_radius(ind, LV_RADIUS_CIRCLE, 0);
@@ -949,8 +971,11 @@ void shell_dock_refresh(void)
 {
     build_dock();
     if(SH.app_lbl) {
+        /* app em foco: um externo (Firefox...) se o compositor diz que esta na
+         * frente, senao a janela interna ativa */
         ui_win_t * w = wm_active();
-        lv_label_set_text(SH.app_lbl, w && !w->minimized ? ui_apps[w->app].name : "");
+        const char * ext = ui_ext_active_name();
+        lv_label_set_text(SH.app_lbl, ext ? ext : w && !w->minimized ? ui_apps[w->app].name : "");
     }
 }
 
@@ -1659,6 +1684,7 @@ void shell_build(void)
     shell_notif_changed();
     shell_set_keyboard_desktop();
     if(U.p.dock_autohide) dock_set_hidden(true);
+    labwc_sync_margins();
 }
 
 /* reaplica preferencias visuais sem fechar nada */
@@ -1673,6 +1699,7 @@ void shell_rebuild(void)
     build_dock();
     desk_refresh(true);
     wm_relayout();
+    labwc_sync_margins();
 }
 
 void shell_exit_session(void)

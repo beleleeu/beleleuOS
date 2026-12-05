@@ -1,0 +1,20 @@
+# Cores das bordas/barras de titulo do labwc combinando com a interface
+# (tema escuro, destaque azul). Chaves: labwc-theme(5).
+border.width: 1
+padding.height: 4
+window.active.border.color: #3b82f6
+window.inactive.border.color: #2a2e37
+window.active.title.bg.color: #1c1f26
+window.inactive.title.bg.color: #16181d
+window.active.label.text.color: #f2f4f8
+window.inactive.label.text.color: #8a909c
+window.label.text.justify: center
+window.active.button.unpressed.image.color: #f2f4f8
+window.inactive.button.unpressed.image.color: #8a909c
+menu.items.bg.color: #1c1f26
+menu.items.text.color: #f2f4f8
+menu.items.active.bg.color: #3b82f6
+menu.items.active.text.color: #ffffff
+osd.bg.color: #1c1f26
+osd.border.color: #3b82f6
+osd.label.text.color: #f2f4f8

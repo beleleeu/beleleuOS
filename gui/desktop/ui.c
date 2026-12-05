@@ -497,7 +497,7 @@ lv_obj_t * ui_switch(lv_obj_t * parent, bool on, lv_event_cb_t cb, void * user)
 
 /* ----------------------------------------------------------- aplicativos */
 
-const app_t ui_apps[] = {
+const app_t ui_builtin_apps[] = {
     { "arquivos",  "Arquivos",              IC_FOLDER,   app_files,    640, 420, true,  true, 0x5AA9FF, 0x1F6FEB },
     { "terminal",  "Terminal",              IC_TERMINAL, app_terminal, 680, 420, true,  true, 0x4A5565, 0x1A1F27 },
     { "notas",     "Bloco de notas",        IC_NOTE,     app_notes,    600, 420, true,  true, 0xFFD15C, 0xF29D0A },
@@ -509,14 +509,8 @@ const app_t ui_apps[] = {
     { "loja",      "Loja",                  IC_STORE,    app_store,    720, 500, false, true, 0xB98CFF, 0x6E3FE0 },
     { "sobre",     "Sobre este computador", IC_INFO,     app_about,    520, 440, false, true, 0x5CD0FF, 0x0A84C8 },
 };
-const int ui_n_apps = (int)(sizeof(ui_apps) / sizeof(ui_apps[0]));
+const int ui_n_builtin_apps = (int)(sizeof(ui_builtin_apps) / sizeof(ui_builtin_apps[0]));
 
-int ui_app_index(const char * id)
-{
-    for(int i = 0; i < ui_n_apps; i++)
-        if(!strcmp(ui_apps[i].id, id)) return i;
-    return -1;
-}
 
 /* ---------------------------------------------------------- preferencias */
 
@@ -553,8 +547,11 @@ static void prefs_defaults(void)
     U.p.autologin = true;
     snprintf(U.p.autologin_user, sizeof U.p.autologin_user, "beleleu");
     const char * def[] = { "arquivos", "terminal", "loja", "notas", "monitor", "ajustes" };
-    for(int i = 0; i < 6; i++) snprintf(U.p.pins[i], sizeof U.p.pins[i], "%s", def[i]);
-    U.p.n_pins = 6;
+    for(int i = 0; i < 6; i++) {
+        snprintf(U.p.pins[U.p.n_pins++], sizeof U.p.pins[0], "%s", def[i]);
+        /* navegador instalado (Debian): logo depois de Arquivos */
+        if(i == 0 && ui_app_index("firefox") >= 0) snprintf(U.p.pins[U.p.n_pins++], sizeof U.p.pins[0], "firefox");
+    }
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -562,6 +559,7 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v;
 void prefs_load(void)
 {
     char path[300], line[300];
+    ui_apps_init();          /* os pinos so valem para apps que existem */
     prefs_defaults();
     snprintf(path, sizeof path, "%s/ui.conf", ui_conf_dir());
     FILE * f = fopen(path, "r");
