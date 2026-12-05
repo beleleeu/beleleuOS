@@ -13,6 +13,8 @@
  *  - so o papel de parede aparece desfocado; janelas atras de outra janela nao;
  *  - custa ~4 MB de RAM a 1366x768 (8 MB a 1920x1080) enquanto ligado;
  *  - desligado no modo Ultra leve e com fundo de cor solida (nada a desfocar).
+ *  Modos: LIQUID_BLUR = so o desfoque com tinta lisa (fosco, mais legivel);
+ *         LIQUID_FULL = cores mais vivas, brilho, reflexo e borda clara.
  */
 #include "ui.h"
 #include "fileops.h"
@@ -27,7 +29,7 @@ static lv_image_dsc_t * g_backdrop;
 
 bool ui_liquid_on(void)
 {
-    return g_backdrop && U.p.liquid && U.p.perf != PERF_ULTRA;
+    return g_backdrop && U.p.liquid != LIQUID_OFF && U.p.perf != PERF_ULTRA;
 }
 
 /* ------------------------------------------------- imagem desfocada */
@@ -60,7 +62,7 @@ static void box_blur(int * a, int * tmp, int w, int h, int r)
     }
 }
 
-static lv_image_dsc_t * backdrop_make(const lv_image_dsc_t * wall)
+static lv_image_dsc_t * backdrop_make(const lv_image_dsc_t * wall, bool full)
 {
     const int W = (int)wall->header.w, H = (int)wall->header.h;
     if(W <= 0 || H <= 0 || !wall->data) return NULL;
@@ -100,12 +102,14 @@ static lv_image_dsc_t * backdrop_make(const lv_image_dsc_t * wall)
         }
     }
 
-    /* 2. tres caixas ~ desfoque gaussiano; 3. satura 30% (cor "viva" do vidro) */
+    /* 2. tres caixas ~ desfoque gaussiano; 3. completo: satura 45% e clareia um
+     * pouco (cor "viva" de liquido); so desfoque: satura 10% (fosco neutro) */
     for(int i = 0; i < 3; i++) box_blur(a, tmp, sw, sh, 2);
+    const int sat = full ? 145 : 110, lift = full ? 10 : 0;
     for(int i = 0; i < sw * sh; i++) {
         int * d = a + i * 3;
         int lum = (d[0] * 77 + d[1] * 150 + d[2] * 29) >> 8;
-        for(int c = 0; c < 3; c++) d[c] = LV_CLAMP(0, lum + (d[c] - lum) * 13 / 10, 255);
+        for(int c = 0; c < 3; c++) d[c] = LV_CLAMP(0, lum + (d[c] - lum) * sat / 100 + lift, 255);
     }
     free(tmp);
 
@@ -147,9 +151,9 @@ void ui_liquid_update(const lv_image_dsc_t * wall)
     bool was = ui_liquid_on();
     lv_image_dsc_t * old = g_backdrop;
     g_backdrop = NULL;
-    if(wall && U.p.liquid && U.p.perf != PERF_ULTRA) {
+    if(wall && U.p.liquid != LIQUID_OFF && U.p.perf != PERF_ULTRA) {
         uint32_t t0 = lv_tick_get();
-        g_backdrop = backdrop_make(wall);
+        g_backdrop = backdrop_make(wall, U.p.liquid == LIQUID_FULL);
         if(g_backdrop) LV_LOG_USER("vidro liquido: fundo desfocado em %u ms", (unsigned)lv_tick_elaps(t0));
     }
     img_dsc_free(old);
@@ -223,26 +227,71 @@ static void liquid_draw_cb(lv_event_t * e)
     }
     layer->_clip_area = clip;
 
-    /* 2. tinta translucida com brilho no alto + borda clara (o "liquido") */
     uint32_t base = panel ? t->window : t->glass;
-    lv_opa_t tint = panel ? (light ? 205 : 215) : (light ? 150 : 140);
     lv_draw_rect_dsc_t rd;
     lv_draw_rect_dsc_init(&rd);
     rd.radius = r;
     rd.bg_opa = opa;
-    rd.bg_color = mix(0xFFFFFF, base, light ? 120 : 40);
+    rd.border_width = 1;
+
+    if(U.p.liquid != LIQUID_FULL) {
+        /* 2a. so desfoque: tinta lisa e borda normal do tema (vidro fosco) */
+        rd.bg_color = lv_color_hex(base);
+        rd.bg_opa = LV_OPA_MIX2(panel ? (light ? 215 : 225) : (light ? 175 : 165), opa);
+        rd.border_color = lv_color_hex(t->edge);
+        rd.border_opa = opa;
+        lv_draw_rect(layer, &rd, &a);
+        return;
+    }
+
+    /* 2b. completo: tinta mais fina com brilho descendo do alto, borda clara */
+    lv_opa_t tint = panel ? (light ? 200 : 210) : (light ? 135 : 120);
+    rd.bg_color = mix(0xFFFFFF, base, light ? 130 : 55);
     rd.bg_grad.dir = LV_GRAD_DIR_VER;
     rd.bg_grad.stops_count = 2;
     rd.bg_grad.stops[0].color = rd.bg_color;
-    rd.bg_grad.stops[0].opa = (lv_opa_t)LV_MIN(255, tint + 20);
+    rd.bg_grad.stops[0].opa = (lv_opa_t)LV_MIN(255, tint + 25);
     rd.bg_grad.stops[0].frac = 0;
     rd.bg_grad.stops[1].color = lv_color_hex(base);
     rd.bg_grad.stops[1].opa = tint;
     rd.bg_grad.stops[1].frac = panel ? 90 : 255;   /* janela: brilho so no topo */
-    rd.border_width = 1;
     rd.border_color = light ? lv_color_hex(t->edge) : lv_color_white();
-    rd.border_opa = LV_OPA_MIX2(light ? LV_OPA_COVER : (panel ? 45 : 60), opa);
+    rd.border_opa = LV_OPA_MIX2(light ? LV_OPA_COVER : (panel ? 50 : 70), opa);
     lv_draw_rect(layer, &rd, &a);
+
+    /* 3. reflexo: linha de luz logo abaixo da borda de cima (a "lamina" do
+     * liquido) e um brilho fraco subindo da borda de baixo */
+    if(h > 2 * r + 4 || r == 0) {
+        lv_draw_rect_dsc_t hl;
+        lv_draw_rect_dsc_init(&hl);
+        hl.bg_opa = LV_OPA_TRANSP;
+        hl.radius = r > 1 ? r - 1 : 0;
+        hl.border_width = 1;
+        hl.border_side = LV_BORDER_SIDE_TOP;
+        hl.border_color = lv_color_white();
+        hl.border_opa = LV_OPA_MIX2(light ? 200 : 110, opa);
+        lv_area_t in = { a.x1 + 1, a.y1 + 1, a.x2 - 1, a.y2 - 1 };
+        lv_draw_rect(layer, &hl, &in);
+
+        if(!panel) {
+            int32_t gh = LV_MIN(h / 3, S(14));
+            lv_draw_rect_dsc_t gl;
+            lv_draw_rect_dsc_init(&gl);
+            gl.radius = 0;
+            gl.bg_opa = opa;
+            gl.bg_color = lv_color_white();
+            gl.bg_grad.dir = LV_GRAD_DIR_VER;
+            gl.bg_grad.stops_count = 2;
+            gl.bg_grad.stops[0].color = lv_color_white();
+            gl.bg_grad.stops[0].opa = LV_OPA_TRANSP;
+            gl.bg_grad.stops[0].frac = 0;
+            gl.bg_grad.stops[1].color = lv_color_white();
+            gl.bg_grad.stops[1].opa = light ? 40 : 28;
+            gl.bg_grad.stops[1].frac = 255;
+            lv_area_t ga = { a.x1 + r, a.y2 - gh, a.x2 - r, a.y2 - 1 };
+            if(ga.x1 < ga.x2 && ga.y1 < ga.y2) lv_draw_rect(layer, &gl, &ga);
+        }
+    }
 }
 
 void ui_liquid_attach(lv_obj_t * o, bool panel)
