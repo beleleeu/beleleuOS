@@ -1,4 +1,7 @@
 #!/bin/sh
+# Chamado pelo udhcpc (BusyBox). Variaveis: interface ip subnet router dns domain
+
+RESOLV=/etc/resolv.conf
 
 case "$1" in
   deconfig)
@@ -6,8 +9,22 @@ case "$1" in
     ip link set "$interface" up
     ;;
   bound|renew)
-    ip addr add "$ip/24" dev "$interface"
-    ip route add default via "$router"
-    echo "nameserver $dns" > /etc/resolv.conf
+    ip addr flush dev "$interface"
+    pfx=24
+    [ -n "$subnet" ] && pfx=$(ipcalc -p "$ip" "$subnet" 2>/dev/null | cut -d= -f2)
+    ip addr add "$ip/${pfx:-24}" dev "$interface"
+    if [ -n "$router" ]; then
+      while ip route del default dev "$interface" 2>/dev/null; do :; done
+      for r in $router; do
+        ip route add default via "$r" dev "$interface" && break
+      done
+    fi
+    # varios servidores DNS: uma linha "nameserver" para cada
+    : > "$RESOLV.tmp"
+    [ -n "$domain" ] && echo "search $domain" >> "$RESOLV.tmp"
+    for d in $dns; do echo "nameserver $d" >> "$RESOLV.tmp"; done
+    [ -n "$dns" ] || echo "nameserver 1.1.1.1" >> "$RESOLV.tmp"
+    mv "$RESOLV.tmp" "$RESOLV"
     ;;
 esac
+exit 0

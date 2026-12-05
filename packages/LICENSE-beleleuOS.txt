@@ -1,0 +1,2 @@
+Programa feito para o beleleuOS.
+Codigo-fonte: https://github.com/beleleeu/beleleuOS (pasta packages/src)

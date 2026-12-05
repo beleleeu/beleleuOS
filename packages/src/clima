@@ -1,0 +1,9 @@
+#!/bin/sh
+# clima - previsao do tempo no terminal (servico wttr.in, precisa de internet)
+#   clima             cidade descoberta pelo IP
+#   clima Sao Paulo   cidade escolhida
+lugar=$(printf '%s' "$*" | sed 's/ /+/g')
+if ! wget -q -T 15 -O - "https://wttr.in/${lugar}?lang=pt&T&F&m" 2>/dev/null; then
+  echo "clima: nao consegui falar com wttr.in (sem internet?)" >&2
+  exit 1
+fi

@@ -50,6 +50,8 @@ typedef struct {
     int icon_size;           /* 0 pequeno, 1 medio, 2 grande */
     int dock_size;           /* 0 pequeno, 1 medio, 2 grande */
     bool dock_autohide;
+    int dock_mag;            /* ampliacao ao passar o mouse: 0 nao, 1 sutil, 2 forte */
+    int glass_opa;           /* opacidade do vidro em % (40..100) */
     int liquid;              /* LIQUID_*: vidro com o fundo desfocado atras */
     int anim_speed;         /* 0 desligada, 1 rapida, 2 normal, 3 lenta */
     int scale;               /* 100, 125, 150 */
@@ -83,6 +85,7 @@ typedef struct {
     int32_t w, h;            /* tamanho inicial (escala 1366) */
     bool multi;              /* varias janelas */
     bool in_menu;
+    uint32_t c1, c2;         /* degrade do icone (de cima para baixo) */
 } app_t;
 
 extern const app_t ui_apps[];
@@ -160,6 +163,9 @@ void ui_liquid_attach(lv_obj_t * o, bool panel);
 #define TEXT_CURSOR LV_OBJ_FLAG_USER_2     /* (reservado) */
 
 lv_obj_t * ui_box(lv_obj_t * parent);
+/* icone de app: quadrado arredondado com degrade e o simbolo em branco */
+lv_obj_t * ui_app_tile(lv_obj_t * parent, int app, int32_t size);
+lv_obj_t * ui_icon_tile(lv_obj_t * parent, const char * icon, uint32_t c1, uint32_t c2, int32_t size);
 void ui_glass(lv_obj_t * o, int32_t radius);
 void ui_panel(lv_obj_t * o, int32_t radius);       /* fundo de janela */
 enum { TX_NORMAL, TX_DIM, TX_ACCENT, TX_DANGER };
@@ -273,6 +279,7 @@ void shell_desktop_refresh(void);
 void shell_toggle_menu(void);
 void shell_pointer_moved(int32_t x, int32_t y);   /* auto-ocultar a dock */
 int32_t shell_top_h(void);
+void control_center_open(void);      /* control.c */
 int32_t shell_bottom_reserved(void);
 void shell_exit_session(void);       /* volta para a tela de entrada */
 void shell_wall_changed(void);
@@ -309,6 +316,7 @@ void app_calc(ui_win_t * w, const char * arg);
 void app_notes(ui_win_t * w, const char * arg);
 void app_viewer(ui_win_t * w, const char * arg);
 void app_about(ui_win_t * w, const char * arg);
+void app_store(ui_win_t * w, const char * arg);
 
 /* terminal: descritores para o loop principal */
 int term_fds(int * fds, int max);

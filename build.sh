@@ -47,9 +47,17 @@ else
   # BusyBox static linking avoids needing a separate libc in this first initramfs.
   sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
   sed -i 's/^CONFIG_TC=y/# CONFIG_TC is not set/' .config
+  # bpkg/Loja: wget com HTTPS (TLS proprio do BusyBox), sha256sum e ipcalc (DHCP)
+  for opt in FEATURE_WGET_HTTPS FEATURE_WGET_TIMEOUT SHA256SUM IPCALC FEATURE_IPCALC_LONG_OPTIONS; do
+    sed -i "s/^# CONFIG_$opt is not set/CONFIG_$opt=y/" .config
+  done
+  yes "" | make oldconfig >/dev/null || true   # aceita o padrao das sub-opcoes novas
   make -j"$(nproc)"
 fi
 make CONFIG_PREFIX="$ROOTFS" install
+for opt in FEATURE_WGET_HTTPS SHA256SUM IPCALC; do
+  grep -q "^CONFIG_$opt=y" .config || echo "AVISO: BusyBox sem CONFIG_$opt (bpkg/Loja/rede podem falhar; rode sem SKIP_KERNEL=1)"
+done
 
 # ------------------------------------------------------------- GUI (LVGL)
 echo "[beleleuOS] Preparing LVGL ${LVGL_VERSION}"
@@ -96,7 +104,7 @@ ls "$ROOT"/gui/fonts/*.c >/dev/null 2>&1 || { echo "ERRO: gui/fonts vazio - rode
 cmake -S "$ROOT/gui" -B "$WORK/gui-build" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$WORK/gui-build" -j"$(nproc)"
 install -D -m 0755 "$WORK/gui-build/beleleuOS_GUI" "$ROOTFS/usr/bin/beleleuOS_GUI"
-chmod 0755 "$ROOTFS/usr/bin/beleleu-session" "$ROOTFS/init" "$ROOTFS/etc/init.d/rcS"
+chmod 0755 "$ROOTFS/usr/bin/beleleu-session" "$ROOTFS/usr/bin/bpkg" "$ROOTFS/usr/share/udhcpc/default.script" "$ROOTFS/init" "$ROOTFS/etc/init.d/rcS"
 
 # Dados da interface: licencas (citadas em "Sobre"), pasta de papeis de
 # parede e as pastas padrao do usuario (o rcS recria se faltarem).
