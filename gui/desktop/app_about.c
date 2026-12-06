@@ -140,14 +140,35 @@ void app_about(ui_win_t * w, const char * arg)
     os_field("PRETTY_NAME", name, sizeof name);
     os_field("VERSION", ver, sizeof ver);
 
-    lv_obj_t * head = ui_row(body, S(14));
-    lv_obj_t * logo = ui_label(head, IC_DESKTOP, U.f_icon_big ? U.f_icon_big : U.f_title, TX_ACCENT);
-    LV_UNUSED(logo);
-    lv_obj_t * col = ui_col(head, S(2));
-    ui_label(col, strcmp(name, "desconhecido") ? name : "beleleuOS", U.f_title, TX_NORMAL);
+    /* cabecalho centrado: o anel do logotipo, grande, sobre um disco em degrade */
+    lv_obj_t * head = ui_col(body, S(4));
+    lv_obj_set_width(head, lv_pct(100));
+    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t * disc = ui_box(head);
+    lv_obj_set_size(disc, S(84), S(84));
+    lv_obj_set_style_radius(disc, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(disc, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(disc, C(0x60A5FA), 0);
+    lv_obj_set_style_bg_grad_color(disc, C(0x7C3AED), 0);
+    lv_obj_set_style_bg_grad_dir(disc, LV_GRAD_DIR_VER, 0);
+    lv_obj_t * ring = ui_box(disc);
+    lv_obj_set_size(ring, S(44), S(44));
+    lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(ring, S(6), 0);
+    lv_obj_set_style_border_color(ring, lv_color_white(), 0);
+    lv_obj_center(ring);
+    lv_obj_t * dot = ui_box(disc);
+    lv_obj_set_size(dot, S(13), S(13));
+    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(dot, lv_color_white(), 0);
+    lv_obj_center(dot);
+    lv_obj_t * sp = ui_box(head);
+    lv_obj_set_height(sp, S(6));
+    ui_label(head, strcmp(name, "desconhecido") ? name : "beleleuOS", U.f_title, TX_NORMAL);
     snprintf(s, sizeof s, "Versão %s", ver);
-    ui_label(col, s, U.f_base, TX_DIM);
-    lv_obj_t * sp = ui_box(body);
+    ui_label(head, s, U.f_base, TX_DIM);
+    sp = ui_box(body);
     lv_obj_set_height(sp, S(10));
 
 #ifdef __linux__
@@ -187,8 +208,8 @@ void app_about(ui_win_t * w, const char * arg)
     snprintf(s, sizeof s, "%s%s", perf_names[LV_CLAMP(0, U.p.perf, 2)], U.p.perf_chosen ? "" : " (automático)");
     row(body, IC_GAUGE, "Desempenho", s);
 
-    snprintf(s, sizeof s, "LVGL %d.%d.%d  ·  desenho por software via DRM", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR,
-             LVGL_VERSION_PATCH);
+    snprintf(s, sizeof s, "LVGL %d.%d.%d  ·  desenho por software %s", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR,
+             LVGL_VERSION_PATCH, U.wayland ? "(janela Wayland no labwc)" : "via DRM");
     row(body, IC_PALETTE, "Interface", s);
 
     snprintf(s, sizeof s, "%s (uid %d)", U.user[0] ? U.user : "desconhecido", U.uid);

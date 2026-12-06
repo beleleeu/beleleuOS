@@ -7,3 +7,6 @@ QT_QPA_PLATFORM=wayland;xcb
 GDK_BACKEND=wayland,x11
 ELECTRON_OZONE_PLATFORM_HINT=auto
 XDG_CURRENT_DESKTOP=labwc:wlroots
+# cursor escuro e fino, igual para todos os apps
+XCURSOR_THEME=DMZ-Black
+XCURSOR_SIZE=24

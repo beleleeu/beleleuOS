@@ -491,18 +491,34 @@ static void load(files_t * f, const char * dir, bool push)
     snprintf(title, sizeof title, "%s", strcmp(f->cwd, "/") ? path_base(f->cwd) : "/");
     if(!strcmp(f->cwd, U.home)) snprintf(title, sizeof title, "Pasta pessoal");
     wm_set_title(f->w, title);
+    /* destaca o lugar atual na barra lateral, como no Finder */
+    uint32_t nside = lv_obj_get_child_count(f->side);
+    for(uint32_t i = 0; i < nside; i++) {
+        lv_obj_t * b = lv_obj_get_child(f->side, (int32_t)i);
+        const char * bp = lv_obj_check_type(b, &lv_label_class) ? NULL : lv_obj_get_user_data(b);
+        if(bp && !strcmp(bp, f->cwd)) lv_obj_add_state(b, LV_STATE_CHECKED);
+        else lv_obj_remove_state(b, LV_STATE_CHECKED);
+    }
     update_status(f);
+}
+
+static void side_head(files_t * f, const char * t)
+{
+    lv_obj_t * l = ui_label(f->side, t, U.f_small, TX_DIM);
+    lv_obj_set_style_pad_left(l, S(8), 0);
+    lv_obj_set_style_pad_top(l, S(8), 0);
+    lv_obj_set_style_pad_bottom(l, S(2), 0);
 }
 
 static void add_place(files_t * f, const char * icon, const char * name, const char * path)
 {
-    static char store[16][FS_PATH];
+    static char store[24][FS_PATH];
     static int n_store;
     if(!fs_is_dir(path)) return;
-    char * p = store[n_store++ % 16];
+    char * p = store[n_store++ % 24];
     snprintf(p, FS_PATH, "%s", path);
     lv_obj_t * b = ui_button(f->side, S(6), place_cb, f);
-    lv_obj_set_size(b, lv_pct(100), S(30));
+    lv_obj_set_size(b, lv_pct(100), S(28));
     lv_obj_set_user_data(b, p);
     lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -548,25 +564,36 @@ void app_files(ui_win_t * w, const char * arg)
     lv_obj_set_flex_flow(mid, LV_FLEX_FLOW_ROW);
 
     f->side = ui_box(mid);
-    lv_obj_set_size(f->side, S(150), lv_pct(100));
+    lv_obj_set_size(f->side, S(170), lv_pct(100));
+    lv_obj_add_flag(f->side, LV_OBJ_FLAG_SCROLLABLE);
+    ui_scroll_style(f->side);
     lv_obj_set_flex_flow(f->side, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_all(f->side, S(6), 0);
     lv_obj_set_style_pad_row(f->side, S(2), 0);
     lv_obj_add_style(f->side, ui_st_field(), 0);
     lv_obj_set_style_radius(f->side, 0, 0);
     lv_obj_set_style_border_side(f->side, LV_BORDER_SIDE_RIGHT, 0);
-    ui_label(f->side, "Lugares", U.f_small, TX_DIM);
+    side_head(f, "Favoritos");
     char p[FS_PATH];
-    add_place(f, IC_HOME, "Pasta pessoal", U.home);
+    add_place(f, IC_HOME, U.user, U.home);
     fs_join(p, sizeof p, U.home, "Desktop");
-    add_place(f, IC_DESKTOP, "Área de trabalho", p);
+    add_place(f, IC_DESKTOP, "Mesa", p);
     fs_join(p, sizeof p, U.home, "Documentos");
     add_place(f, IC_FILE_TEXT, "Documentos", p);
+    fs_join(p, sizeof p, U.home, "Downloads");
+    add_place(f, IC_DOWNLOAD, "Downloads", p);
     fs_join(p, sizeof p, U.home, "Imagens");
     add_place(f, IC_IMAGE, "Imagens", p);
-    add_place(f, IC_DISK, "Sistema (/)", "/");
+    fs_join(p, sizeof p, U.home, "Músicas");
+    add_place(f, IC_PLAY, "Músicas", p);
+    fs_join(p, sizeof p, U.home, "Vídeos");
+    add_place(f, IC_PLAY, "Vídeos", p);
+    side_head(f, "Locais");
+    add_place(f, IC_DESKTOP, "Computador", "/");
+    add_place(f, IC_DISK, "Dados", "/data");
     add_place(f, IC_CLOCK, "Temporários", "/tmp");
-    add_place(f, IC_DISK, "Dados (/data)", "/data");
+    fs_join(p, sizeof p, U.home, ".local/share/Trash/files");
+    add_place(f, IC_TRASH, "Lixeira", p);
 
     f->list = ui_box(mid);
     lv_obj_set_height(f->list, lv_pct(100));

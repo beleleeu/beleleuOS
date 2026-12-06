@@ -12,16 +12,28 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
-enum { SEC_LOOK, SEC_DESK, SEC_PERF, SEC_SCREEN, SEC_KEYS, SEC_SESSION, SEC_N };
-static const char * const SEC_NAME[SEC_N] = { "Aparência", "Área de trabalho e dock", "Desempenho",
-                                              "Tela", "Teclado", "Sessão" };
-static const char * const SEC_ICON[SEC_N] = { IC_PALETTE, IC_DESKTOP, IC_GAUGE, IC_EXPAND, IC_KEYBOARD, IC_USER };
+enum { SEC_LOOK, SEC_DESK, SEC_WIN, SEC_CLOCK, SEC_NOTIF, SEC_SEARCH, SEC_SCREEN, SEC_PERF, SEC_KEYS,
+       SEC_SESSION, SEC_N };
+static const char * const SEC_NAME[SEC_N] = { "Aparência", "Mesa e Dock", "Janelas", "Data e hora",
+                                              "Notificações", "Busca", "Telas", "Desempenho", "Teclado",
+                                              "Usuário e sessão" };
+static const char * const SEC_ARG[SEC_N] = { "aparencia", "dock", "janelas", "relogio", "notificacoes",
+                                             "busca", "tela", "desempenho", "teclado", "sessao" };
+static const char * const SEC_ICON[SEC_N] = { IC_PALETTE, IC_DESKTOP, IC_WIN_RESTORE, IC_CLOCK, IC_BELL,
+                                              IC_SEARCH, IC_SUN, IC_GAUGE, IC_KEYBOARD, IC_USER };
+/* cores dos icones da barra lateral (degrade de cima para baixo) */
+static const uint32_t SEC_C1[SEC_N] = { 0xA78BFA, 0x60708A, 0x38BDF8, 0x9CA3AF, 0xFB7185,
+                                        0x818CF8, 0x60A5FA, 0x4ADE80, 0xA1A1AA, 0x93C5FD };
+static const uint32_t SEC_C2[SEC_N] = { 0x7C3AED, 0x334155, 0x0284C7, 0x4B5563, 0xE11D48,
+                                        0x4F46E5, 0x2563EB, 0x16A34A, 0x52525B, 0x3B82F6 };
 
 typedef struct {
     ui_win_t * w;
     int sec;
     lv_obj_t * nav[SEC_N];
+    lv_obj_t * nav_lbl[SEC_N];
     lv_obj_t * content;
     lv_obj_t * wall_ta;
     char pending_mode[32];
@@ -44,13 +56,31 @@ static lv_obj_t * heading(lv_obj_t * p, const char * t)
     return l;
 }
 
+/* grupo no estilo "Ajustes do Sistema": titulo pequeno e um cartao arredondado */
 static lv_obj_t * group_box(lv_obj_t * p, const char * title, const char * hint)
 {
-    lv_obj_t * c = ui_col(p, S(8));
-    lv_obj_set_style_pad_top(c, S(6), 0);
-    ui_label(c, title, U.f_semi, TX_NORMAL);
+    lv_obj_t * t = ui_label(p, title, U.f_semi, TX_NORMAL);
+    lv_obj_set_style_pad_top(t, S(8), 0);
+    lv_obj_set_style_pad_left(t, S(4), 0);
+    lv_obj_t * c = ui_col(p, S(10));
+    lv_obj_set_width(c, lv_pct(100));
+    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(c, C(T()->window_alt), 0);
+    lv_obj_set_style_border_width(c, 1, 0);
+    lv_obj_set_style_border_color(c, C(T()->edge), 0);
+    lv_obj_set_style_radius(c, S(10), 0);
+    lv_obj_set_style_pad_all(c, S(12), 0);
     if(hint) ui_text(c, hint, true);
     return c;
+}
+
+/* linha fina entre itens de um mesmo cartao */
+static void card_sep(lv_obj_t * g)
+{
+    lv_obj_t * l = ui_box(g);
+    lv_obj_set_size(l, lv_pct(100), 1);
+    lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(l, C(T()->sep), 0);
 }
 
 /* fileira de pilulas: cada uma guarda seu valor em user_data */
@@ -71,9 +101,23 @@ static void pick_free_cb(lv_event_t * e) { free(lv_event_get_user_data(e)); }
 static lv_obj_t * pills(lv_obj_t * parent, set_t * s, const char * const * names, const int * values, int n,
                         int current, pick_fn fn)
 {
-    lv_obj_t * row = ui_row(parent, S(6));
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_row(row, S(6), 0);
+    /* ate 4 opcoes: controle segmentado (trilho cinza com a opcao escolhida
+     * em relevo, como no Mac); mais que isso: pilulas que quebram linha */
+    bool seg = n <= 4;
+    bool light = U.p.theme == 1;
+    lv_obj_t * row = ui_row(parent, seg ? 0 : S(6));
+    if(seg) {
+        lv_obj_set_width(row, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(row, C(light ? 0xE3E3E8 : U.p.theme == 2 ? T()->hover : 0x38383D), 0);
+        lv_obj_set_style_radius(row, S(8), 0);
+        lv_obj_set_style_pad_all(row, S(2), 0);
+        lv_obj_set_style_pad_column(row, S(2), 0);
+    }
+    else {
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
+        lv_obj_set_style_pad_row(row, S(6), 0);
+    }
     for(int i = 0; i < n; i++) {
         pick_t * p = malloc(sizeof *p);
         p->s = s;
@@ -82,11 +126,44 @@ static lv_obj_t * pills(lv_obj_t * parent, set_t * s, const char * const * names
         p->row = row;
         lv_obj_t * b = ui_pill(row, names[i], p->v == current, pick_cb, p);
         lv_obj_add_event_cb(b, pick_free_cb, LV_EVENT_DELETE, p);
+        if(seg) {
+            uint32_t on = light ? 0xFFFFFF : U.p.theme == 2 ? T()->edge : 0x68686F;
+            lv_obj_set_style_radius(b, S(6), 0);
+            lv_obj_set_height(b, S(26));
+            lv_obj_set_style_pad_hor(b, S(16), 0);
+            lv_obj_set_style_border_width(b, 0, 0);
+            lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_bg_color(b, C(on), LV_STATE_HOVERED);
+            lv_obj_set_style_bg_opa(b, LV_OPA_40, LV_STATE_HOVERED);
+            lv_obj_set_style_bg_color(b, C(on), LV_STATE_USER_1);
+            lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_USER_1);
+            lv_obj_set_style_text_color(b, C(T()->text), LV_STATE_USER_1);
+            lv_obj_set_style_bg_color(b, C(on), LV_STATE_USER_1 | LV_STATE_HOVERED);
+            lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_USER_1 | LV_STATE_HOVERED);
+            lv_obj_set_style_text_color(b, C(T()->text), LV_STATE_USER_1 | LV_STATE_HOVERED);
+            lv_obj_set_style_shadow_width(b, S(4), LV_STATE_USER_1);
+            lv_obj_set_style_shadow_offset_y(b, 1, LV_STATE_USER_1);
+            lv_obj_set_style_shadow_opa(b, light ? LV_OPA_20 : LV_OPA_40, LV_STATE_USER_1);
+            lv_obj_set_style_shadow_color(b, lv_color_black(), LV_STATE_USER_1);
+        }
     }
     return row;
 }
 
 static void saved(void) { prefs_save(); }
+
+static lv_obj_t * switch_row(lv_obj_t * p, const char * text, bool on, lv_event_cb_t cb, void * u)
+{
+    lv_obj_t * r = ui_row(p, S(10));
+    lv_obj_set_width(r, lv_pct(100));
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t * l = ui_label(r, text, NULL, TX_NORMAL);
+    lv_obj_set_flex_grow(l, 1);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    return ui_switch(r, on, cb, u);
+}
+
+static bool sw_on(lv_event_t * e) { return lv_obj_has_state(lv_event_get_current_target(e), LV_STATE_CHECKED); }
 
 /* ----------------------------------------------------------- aparencia */
 
@@ -271,18 +348,9 @@ static void autohide_cb(lv_event_t * e)
     shell_rebuild();
 }
 
-static lv_obj_t * switch_row(lv_obj_t * p, const char * text, bool on, lv_event_cb_t cb, void * u)
-{
-    lv_obj_t * r = ui_row(p, S(10));
-    lv_obj_t * l = ui_label(r, text, NULL, TX_NORMAL);
-    lv_obj_set_flex_grow(l, 1);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-    return ui_switch(r, on, cb, u);
-}
-
 static void build_desk(set_t * s, lv_obj_t * c)
 {
-    heading(c, "Área de trabalho e dock");
+    heading(c, "Mesa e Dock");
     static const char * const sz[] = { "Pequeno", "Médio", "Grande" };
     lv_obj_t * g = group_box(c, "Tamanho dos ícones da área de trabalho", NULL);
     pills(g, s, sz, NULL, 3, U.p.icon_size, set_icons);
@@ -294,12 +362,140 @@ static void build_desk(set_t * s, lv_obj_t * c)
                   U.p.perf == PERF_ULTRA ? "O modo Ultra leve desliga a ampliação." : NULL);
     static const char * const mg[] = { "Desligado", "Suave", "Forte" };
     pills(g, s, mg, NULL, 3, U.p.dock_mag, set_mag);
+    g = group_box(c, "Aplicativos na dock", "Use o botão direito num ícone da dock ou do menu para fixar ou tirar.");
+    LV_UNUSED(g);
+}
+
+
+/* ------------------------------------------------------------- janelas */
+
+static void set_dbl(set_t * s, int v) { U.p.title_dbl = v; saved(); LV_UNUSED(s); }
+
+static void build_win(set_t * s, lv_obj_t * c)
+{
+    heading(c, "Janelas");
+    lv_obj_t * g = group_box(c, "Clique duplo na barra de título", NULL);
+    static const char * const dn[] = { "Zoom (maximizar)", "Minimizar", "Não fazer nada" };
+    pills(g, s, dn, NULL, 3, U.p.title_dbl, set_dbl);
     g = group_box(c, "Velocidade das animações",
                   U.p.perf == PERF_ULTRA ? "O modo Ultra leve desliga todas as animações." : NULL);
     static const char * const an[] = { "Desligadas", "Rápidas", "Normais", "Lentas" };
     pills(g, s, an, NULL, 4, U.p.anim_speed, set_anim);
-    g = group_box(c, "Aplicativos na dock", "Use o botão direito num ícone da dock ou do menu para fixar ou tirar.");
-    LV_UNUSED(g);
+    g = group_box(c, "Botões da janela", NULL);
+    ui_text(g, "Vermelho fecha, amarelo minimiza e verde faz zoom. Arraste pela barra de título para mover; "
+               "arraste as bordas para redimensionar. O menu Janela, na barra do topo, lista todas as "
+               "janelas abertas.", true);
+}
+
+/* ----------------------------------------------------------- relogio */
+
+static void clock_preview(char * out, size_t n)
+{
+    static const char * const DS[] = { "Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb" };
+    static const char * const MS[] = { "jan", "fev", "mar", "abr", "mai", "jun",
+                                       "jul", "ago", "set", "out", "nov", "dez" };
+    time_t now = time(NULL);
+    struct tm tm = *localtime(&now);
+    char hm[32], pre[48] = "";
+    int h = tm.tm_hour;
+    if(U.p.clock_24h) {
+        if(U.p.clock_seconds) snprintf(hm, sizeof hm, "%02d:%02d:%02d", h, tm.tm_min, tm.tm_sec);
+        else snprintf(hm, sizeof hm, "%02d:%02d", h, tm.tm_min);
+    } else {
+        int h12 = h % 12 ? h % 12 : 12;
+        if(U.p.clock_seconds) snprintf(hm, sizeof hm, "%d:%02d:%02d %s", h12, tm.tm_min, tm.tm_sec, h < 12 ? "AM" : "PM");
+        else snprintf(hm, sizeof hm, "%d:%02d %s", h12, tm.tm_min, h < 12 ? "AM" : "PM");
+    }
+    if(U.p.clock_weekday && U.p.clock_date) snprintf(pre, sizeof pre, "%s %d %s  ", DS[tm.tm_wday], tm.tm_mday, MS[tm.tm_mon]);
+    else if(U.p.clock_weekday) snprintf(pre, sizeof pre, "%s  ", DS[tm.tm_wday]);
+    else if(U.p.clock_date) snprintf(pre, sizeof pre, "%d %s  ", tm.tm_mday, MS[tm.tm_mon]);
+    snprintf(out, n, "%s%s", pre, hm);
+}
+
+static void clock_set(lv_event_t * e, bool * field)
+{
+    *field = sw_on(e);
+    saved();
+    shell_clock_changed();
+    refresh(S_of(e), SEC_CLOCK);
+}
+static void c24_cb(lv_event_t * e) { clock_set(e, &U.p.clock_24h); }
+static void cday_cb(lv_event_t * e) { clock_set(e, &U.p.clock_weekday); }
+static void cdate_cb(lv_event_t * e) { clock_set(e, &U.p.clock_date); }
+static void csec_cb(lv_event_t * e) { clock_set(e, &U.p.clock_seconds); }
+
+static void build_clock(set_t * s, lv_obj_t * c)
+{
+    heading(c, "Data e hora");
+    char t[64];
+    clock_preview(t, sizeof t);
+    lv_obj_t * g = group_box(c, "Relógio na barra de menus", NULL);
+    lv_obj_t * pv = ui_box(g);
+    lv_obj_set_size(pv, lv_pct(100), S(44));
+    lv_obj_set_style_radius(pv, S(8), 0);
+    lv_obj_set_style_bg_opa(pv, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(pv, C(T()->window), 0);
+    lv_obj_t * l = ui_label(pv, t, U.f_big, TX_NORMAL);
+    lv_obj_center(l);
+    switch_row(g, "Usar o formato de 24 horas", U.p.clock_24h, c24_cb, s);
+    card_sep(g);
+    switch_row(g, "Mostrar o dia da semana", U.p.clock_weekday, cday_cb, s);
+    card_sep(g);
+    switch_row(g, "Mostrar a data", U.p.clock_date, cdate_cb, s);
+    card_sep(g);
+    switch_row(g, "Mostrar os segundos", U.p.clock_seconds, csec_cb, s);
+    ui_text(c, "Com os segundos ligados o relógio redesenha uma vez por segundo; desligado, a cada 2 s "
+               "(mais leve). O fuso horário é o do sistema (Terminal: timedatectl set-timezone).", true);
+}
+
+/* -------------------------------------------------------- notificacoes */
+
+void shell_notif_changed(void);
+static void dnd_cb(lv_event_t * e) { U.p.dnd = sw_on(e); saved(); shell_notif_changed(); }
+static void notif_test_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    bool was = U.p.dnd;
+    ui_notify(IC_BELL, "Notificação de teste", was ? "Não perturbe está ligado: ela foi só para a central (sino)."
+                                                   : "É assim que os avisos aparecem.");
+}
+static void notif_clear_cb(lv_event_t * e)
+{
+    ui_notif_clear();
+    refresh(S_of(e), SEC_NOTIF);
+}
+
+static void build_notif(set_t * s, lv_obj_t * c)
+{
+    heading(c, "Notificações");
+    lv_obj_t * g = group_box(c, "Foco", NULL);
+    switch_row(g, "Não perturbe: não mostrar avisos na tela (eles continuam guardados na central, no sino)",
+               U.p.dnd, dnd_cb, s);
+    char t[96];
+    int n = ui_notif_count();
+    if(n) snprintf(t, sizeof t, "%d %s na central de notificações.", n, n == 1 ? "aviso" : "avisos");
+    else snprintf(t, sizeof t, "Nenhum aviso na central de notificações.");
+    g = group_box(c, "Central de notificações", t);
+    lv_obj_t * r = ui_row(g, S(8));
+    ui_btn_text(r, IC_BELL, "Enviar um teste", false, notif_test_cb, s);
+    if(n) ui_btn_text(r, IC_TRASH, "Limpar tudo", false, notif_clear_cb, s);
+}
+
+/* --------------------------------------------------------------- busca */
+
+static void spot_files_cb(lv_event_t * e) { U.p.spot_files = sw_on(e); saved(); }
+static void spot_open_cb(lv_event_t * e) { LV_UNUSED(e); if(!spotlight_open()) spotlight_toggle(); }
+
+static void build_search(set_t * s, lv_obj_t * c)
+{
+    heading(c, "Busca");
+    lv_obj_t * g = group_box(c, "Busca rápida", "Abra com Ctrl+Espaço ou com a lupa na barra de menus. "
+                                                "Encontra apps, ajustes, faz contas (ex.: 12*3+4) e pesquisa na web.");
+    switch_row(g, "Procurar também arquivos da pasta pessoal (Desktop, Documentos, Downloads, Imagens)",
+               U.p.spot_files, spot_files_cb, s);
+    ui_btn_text(g, IC_SEARCH, "Abrir a busca", false, spot_open_cb, s);
+    ui_text(c, "Os arquivos são listados só enquanto a busca está aberta (até 600 itens, um nível de "
+               "pastas) e a lista é apagada ao fechar: nada roda em segundo plano.", true);
 }
 
 /* --------------------------------------------------------- desempenho */
@@ -377,7 +573,7 @@ static void set_scale(set_t * s, int v)
 
 static void build_screen(set_t * s, lv_obj_t * c)
 {
-    heading(c, "Tela");
+    heading(c, "Telas");
     char t[96];
     snprintf(t, sizeof t, "Em uso: %dx%d", (int)U.w, (int)U.h);
     lv_obj_t * g = group_box(c, "Resolução", t);
@@ -410,6 +606,8 @@ static void set_keys(set_t * s, int v)
     LV_UNUSED(s);
 }
 
+static void keys_help_cb(lv_event_t * e) { LV_UNUSED(e); shell_shortcuts_help(); }
+
 static void build_keys(set_t * s, lv_obj_t * c)
 {
     heading(c, "Teclado");
@@ -420,15 +618,9 @@ static void build_keys(set_t * s, lv_obj_t * c)
     lv_obj_set_width(ta, lv_pct(100));
     lv_textarea_set_placeholder_text(ta, "Teste aqui: ç á ã ê ü ? / ;");
 
-    g = group_box(c, "Atalhos", NULL);
-    ui_text(g,
-            "Super: menu de aplicativos\n"
-            "Alt+Tab: alternar janelas      Alt+F4: fechar janela\n"
-            "Ctrl+Alt+T: terminal           Super+E: arquivos\n"
-            "Super+D: mostrar a área de trabalho\n"
-            "Tab / Shift+Tab: navegar pelos controles     Enter: ativar\n"
-            "Ctrl+Alt+Backspace: sair da interface gráfica",
-            true);
+    g = group_box(c, "Atalhos", "Ctrl+Espaço: busca · Super: Launchpad · Alt+Tab: alternar janelas · "
+                                "Alt+F4: fechar janela · Ctrl+Alt+T: terminal");
+    ui_btn_text(g, IC_KEYBOARD, "Ver todos os atalhos", false, keys_help_cb, s);
 }
 
 /* -------------------------------------------------------------- sessao */
@@ -449,10 +641,27 @@ static void logout_cb(lv_event_t * e)
 
 static void build_session(set_t * s, lv_obj_t * c)
 {
-    heading(c, "Sessão");
+    heading(c, "Usuário e sessão");
+    lv_obj_t * card = group_box(c, "Conta", NULL);
+    lv_obj_t * r = ui_row(card, S(12));
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t * av = ui_box(r);
+    lv_obj_set_size(av, S(52), S(52));
+    lv_obj_set_style_radius(av, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(av, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(av, C(0x9CA3AF), 0);
+    lv_obj_set_style_bg_grad_color(av, C(0x4B5563), 0);
+    lv_obj_set_style_bg_grad_dir(av, LV_GRAD_DIR_VER, 0);
+    char ini[8] = { 0 };
+    snprintf(ini, sizeof ini, "%c", U.user[0] >= 'a' && U.user[0] <= 'z' ? U.user[0] - 32 : U.user[0]);
+    lv_obj_t * il = ui_label(av, ini, U.f_title, TX_NORMAL);
+    lv_obj_set_style_text_color(il, lv_color_white(), 0);
+    lv_obj_center(il);
+    lv_obj_t * col = ui_col(r, S(2));
+    ui_label(col, U.user, U.f_semi, TX_NORMAL);
     char t[160];
-    snprintf(t, sizeof t, "Conectado como %s (pasta pessoal %s).", U.user, U.home);
-    ui_text(c, t, true);
+    snprintf(t, sizeof t, "Conta local · pasta pessoal %s", U.home);
+    ui_label(col, t, U.f_small, TX_DIM);
     lv_obj_t * g = group_box(c, "Entrada", NULL);
     char lbl[96];
     snprintf(lbl, sizeof lbl, "Entrar automaticamente como \"%s\" ao ligar", U.user);
@@ -469,6 +678,7 @@ static void show_section(set_t * s, int sec)
     for(int i = 0; i < SEC_N; i++) {
         if(i == sec) lv_obj_add_state(s->nav[i], LV_STATE_CHECKED);
         else lv_obj_remove_state(s->nav[i], LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(s->nav_lbl[i], C(i == sec ? ui_on_accent() : T()->text), 0);
     }
     int32_t sy = lv_obj_get_scroll_y(s->content);
     static int last_sec = -1;
@@ -479,6 +689,10 @@ static void show_section(set_t * s, int sec)
     switch(sec) {
         case SEC_LOOK: build_look(s, s->content); break;
         case SEC_DESK: build_desk(s, s->content); break;
+        case SEC_WIN: build_win(s, s->content); break;
+        case SEC_CLOCK: build_clock(s, s->content); break;
+        case SEC_NOTIF: build_notif(s, s->content); break;
+        case SEC_SEARCH: build_search(s, s->content); break;
         case SEC_PERF: build_perf(s, s->content); break;
         case SEC_SCREEN: build_screen(s, s->content); break;
         case SEC_KEYS: build_keys(s, s->content); break;
@@ -511,16 +725,66 @@ void app_settings(ui_win_t * w, const char * arg)
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
 
     lv_obj_t * nav = ui_box(body);
-    lv_obj_set_size(nav, S(190), lv_pct(100));
+    lv_obj_set_size(nav, S(212), lv_pct(100));
     lv_obj_set_flex_flow(nav, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_all(nav, S(8), 0);
+    lv_obj_set_style_pad_all(nav, S(10), 0);
     lv_obj_set_style_pad_row(nav, S(2), 0);
     lv_obj_add_style(nav, ui_st_field(), 0);
     lv_obj_set_style_radius(nav, 0, 0);
     lv_obj_set_style_border_side(nav, LV_BORDER_SIDE_RIGHT, 0);
+    lv_obj_add_flag(nav, LV_OBJ_FLAG_SCROLLABLE);
+    ui_scroll_style(nav);
+
+    /* cartao do usuario no topo, como no Mac */
+    lv_obj_t * me = ui_button(nav, S(8), nav_cb, s);
+    lv_obj_set_size(me, lv_pct(100), S(52));
+    lv_obj_set_user_data(me, (void *)(intptr_t)SEC_SESSION);
+    lv_obj_set_flex_flow(me, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(me, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(me, S(6), 0);
+    lv_obj_set_style_pad_column(me, S(10), 0);
+    lv_obj_t * av = ui_box(me);
+    lv_obj_set_size(av, S(36), S(36));
+    lv_obj_set_style_radius(av, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(av, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(av, C(0x9CA3AF), 0);
+    lv_obj_set_style_bg_grad_color(av, C(0x4B5563), 0);
+    lv_obj_set_style_bg_grad_dir(av, LV_GRAD_DIR_VER, 0);
+    lv_obj_add_flag(av, LV_OBJ_FLAG_EVENT_BUBBLE);
+    char ini[4];
+    snprintf(ini, sizeof ini, "%c", U.user[0] >= 'a' && U.user[0] <= 'z' ? U.user[0] - 32 : U.user[0]);
+    lv_obj_t * il = ui_label(av, ini, U.f_semi, TX_NORMAL);
+    lv_obj_set_style_text_color(il, lv_color_white(), 0);
+    lv_obj_center(il);
+    lv_obj_t * mc = ui_col(me, 0);
+    lv_obj_add_flag(mc, LV_OBJ_FLAG_EVENT_BUBBLE);
+    ui_label(mc, U.user, U.f_semi, TX_NORMAL);
+    ui_label(mc, "Conta local", U.f_small, TX_DIM);
+    lv_obj_t * gap = ui_box(nav);
+    lv_obj_set_size(gap, 1, S(6));
+
     for(int i = 0; i < SEC_N; i++) {
-        s->nav[i] = ui_menu_row(nav, SEC_ICON[i], SEC_NAME[i], nav_cb, s);
-        lv_obj_set_user_data(s->nav[i], (void *)(intptr_t)i);
+        lv_obj_t * b = ui_button(nav, S(6), nav_cb, s);
+        lv_obj_set_size(b, lv_pct(100), S(30));
+        lv_obj_set_style_pad_hor(b, S(6), 0);
+        lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(b, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(b, S(9), 0);
+        lv_obj_set_style_bg_color(b, C(ui_accent()), LV_STATE_CHECKED);
+        lv_obj_set_style_bg_color(b, C(ui_accent()), LV_STATE_CHECKED | LV_STATE_HOVERED);
+        lv_obj_set_style_bg_color(b, C(ui_accent()), LV_STATE_CHECKED | LV_STATE_PRESSED);
+        ui_icon_tile(b, SEC_ICON[i], SEC_C1[i], SEC_C2[i], S(22));
+        lv_obj_t * l = ui_label(b, SEC_NAME[i], NULL, TX_NORMAL);
+        lv_obj_set_flex_grow(l, 1);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        lv_obj_set_user_data(b, (void *)(intptr_t)i);
+        s->nav[i] = b;
+        s->nav_lbl[i] = l;
+        /* separadores em grupos, como na barra lateral do Mac */
+        if(i == SEC_SEARCH || i == SEC_PERF) {
+            lv_obj_t * sp = ui_box(nav);
+            lv_obj_set_size(sp, 1, S(8));
+        }
     }
 
     s->content = ui_box(body);
@@ -533,12 +797,7 @@ void app_settings(ui_win_t * w, const char * arg)
     ui_scroll_style(s->content);
 
     int sec = SEC_LOOK;
-    if(arg) {
-        if(!strcmp(arg, "desempenho")) sec = SEC_PERF;
-        else if(!strcmp(arg, "tela")) sec = SEC_SCREEN;
-        else if(!strcmp(arg, "teclado")) sec = SEC_KEYS;
-        else if(!strcmp(arg, "sessao")) sec = SEC_SESSION;
-        else if(!strcmp(arg, "dock")) sec = SEC_DESK;
-    }
+    for(int i = 0; arg && i < SEC_N; i++)
+        if(!strcmp(arg, SEC_ARG[i])) sec = i;
     show_section(s, sec);
 }

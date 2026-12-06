@@ -30,24 +30,24 @@ uint32_t UI_EVENT_CONTEXT;
 
 static const theme_t THEMES[] = {
     {   "escuro", "Escuro",
-        0x0A0D13, 0x151A24, 0x2152C8, 0x6A2DB0,
-        0x161A20, 205,
-        0x171B21, 0x1F242C,
-        0x343C47,
-        0xE8EBEF, 0x8F98A4,
-        0x86B3FF, 0x0B1424,
-        0x2A313B, 0x2B323C,
-        0xE5484D,
+        0x080B24, 0x15123A, 0x3A5BFF, 0x8A36B4,
+        0x1C1C1F, 205,
+        0x1E1E21, 0x2A2A2E,
+        0x3A3A3F,
+        0xF2F2F7, 0x98989F,
+        0x0A84FF, 0xFFFFFF,
+        0x333338, 0x303035,
+        0xFF453A,
     },
     {   "claro", "Claro",
-        0xEEF2F7, 0xD3DCE8, 0x9FC2F5, 0xEDBFDC,
-        0xFBFCFD, 210,
-        0xF8F9FB, 0xFFFFFF,
-        0xC9D0DA,
-        0x1A1E23, 0x5B6470,
-        0x2A64D6, 0xFFFFFF,
-        0xE6EAF0, 0xDDE2E9,
-        0xD03A3F,
+        0xF4F7FD, 0xE2E9F7, 0xA9C6FF, 0xF1B3CD,
+        0xF6F6F8, 210,
+        0xF5F5F7, 0xFFFFFF,
+        0xD2D2D7,
+        0x1D1D1F, 0x6E6E73,
+        0x007AFF, 0xFFFFFF,
+        0xE5E5EA, 0xE3E3E8,
+        0xFF3B30,
     },
     {   "hacker", "Hacker",
         0x000000, 0x010A04, 0x062A12, 0x031A0B,
@@ -65,7 +65,7 @@ const int ui_n_themes = N_THEMES;
 const theme_t * ui_theme_at(int i) { return &THEMES[i]; }
 
 /* cores de destaque escolhiveis (alem da do tema) */
-const uint32_t ui_accents[] = { 0x86B3FF, 0x2A64D6, 0x44F07A, 0xF2A33A, 0xE5484D, 0xB57CFF, 0x2EC4B6, 0xF06FA8 };
+const uint32_t ui_accents[] = { 0x86B3FF, 0x0A84FF, 0x44F07A, 0xF2A33A, 0xE5484D, 0xB57CFF, 0x2EC4B6, 0xF06FA8 };
 const char * const ui_accent_names[] = { "Azul claro", "Azul", "Verde", "Laranja", "Vermelho", "Roxo", "Turquesa", "Rosa" };
 const int ui_n_accents = (int)(sizeof(ui_accents) / sizeof(ui_accents[0]));
 
@@ -198,6 +198,9 @@ void ui_styles_apply(void)
 
     lv_style_set_border_width(&st_pill, 1);
     lv_style_set_border_color(&st_pill, C(t->edge));
+    lv_style_set_border_opa(&st_pill, U.p.theme == 1 ? LV_OPA_COVER : LV_OPA_50);
+    lv_style_set_bg_color(&st_pill, C(U.p.theme == 1 ? 0xFFFFFF : t->hover));
+    lv_style_set_bg_opa(&st_pill, U.p.theme == 2 ? LV_OPA_TRANSP : LV_OPA_COVER);
     lv_style_set_bg_color(&st_pill_on, C(acc));
     lv_style_set_bg_opa(&st_pill_on, LV_OPA_COVER);
     lv_style_set_border_color(&st_pill_on, C(acc));
@@ -501,13 +504,13 @@ const app_t ui_builtin_apps[] = {
     { "arquivos",  "Arquivos",              IC_FOLDER,   app_files,    640, 420, true,  true, 0x5AA9FF, 0x1F6FEB },
     { "terminal",  "Terminal",              IC_TERMINAL, app_terminal, 680, 420, true,  true, 0x4A5565, 0x1A1F27 },
     { "notas",     "Bloco de notas",        IC_NOTE,     app_notes,    600, 420, true,  true, 0xFFD15C, 0xF29D0A },
-    { "calc",      "Calculadora",           IC_CALC,     app_calc,     300, 420, false, true, 0xFF9F5A, 0xE8590C },
+    { "calc",      "Calculadora",           IC_CALC,     app_calc,     280, 470, false, true, 0xFF9F5A, 0xE8590C },
     { "imagens",   "Imagens",               IC_IMAGE,    app_viewer,   640, 460, true,  true, 0xFF7EB6, 0xD6336C },
     { "monitor",   "Monitor do sistema",    IC_CHART,    app_monitor,  560, 420, false, true, 0x3EE0B5, 0x0F9D7A },
     { "tarefas",   "Tarefas",               IC_TASKS,    app_tasks,    600, 440, false, true, 0xFF7A7A, 0xD9363E },
-    { "ajustes",   "Ajustes",               IC_SLIDERS,  app_settings, 640, 470, false, true, 0xA7B0BE, 0x5B6575 },
+    { "ajustes",   "Ajustes",               IC_SLIDERS,  app_settings, 720, 540, false, true, 0xA7B0BE, 0x5B6575 },
     { "loja",      "Loja",                  IC_STORE,    app_store,    720, 500, false, true, 0xB98CFF, 0x6E3FE0 },
-    { "sobre",     "Sobre este computador", IC_INFO,     app_about,    520, 440, false, true, 0x5CD0FF, 0x0A84C8 },
+    { "sobre",     "Sobre este computador", IC_INFO,     app_about,    520, 540, false, true, 0x5CD0FF, 0x0A84C8 },
 };
 const int ui_n_builtin_apps = (int)(sizeof(ui_builtin_apps) / sizeof(ui_builtin_apps[0]));
 
@@ -545,6 +548,10 @@ static void prefs_defaults(void)
     U.p.perf = PERF_BALANCED;
     U.p.keymap = 1;          /* teclado brasileiro */
     U.p.autologin = true;
+    U.p.clock_24h = true;
+    U.p.clock_weekday = true;
+    U.p.clock_date = true;
+    U.p.spot_files = true;
     snprintf(U.p.autologin_user, sizeof U.p.autologin_user, "beleleu");
     const char * def[] = { "arquivos", "terminal", "loja", "notas", "monitor", "ajustes" };
     for(int i = 0; i < 6; i++) {
@@ -597,6 +604,13 @@ void prefs_load(void)
         else if(!strcmp(k, "resolucao")) snprintf(U.p.mode, sizeof U.p.mode, "%s", v);
         else if(!strcmp(k, "teclado")) U.p.keymap = clampi(n, 0, 1);
         else if(!strcmp(k, "login_auto")) U.p.autologin = n != 0;
+        else if(!strcmp(k, "relogio_24h")) U.p.clock_24h = n != 0;
+        else if(!strcmp(k, "relogio_dia")) U.p.clock_weekday = n != 0;
+        else if(!strcmp(k, "relogio_data")) U.p.clock_date = n != 0;
+        else if(!strcmp(k, "relogio_segundos")) U.p.clock_seconds = n != 0;
+        else if(!strcmp(k, "titulo_duplo")) U.p.title_dbl = clampi(n, 0, 2);
+        else if(!strcmp(k, "nao_perturbe")) U.p.dnd = n != 0;
+        else if(!strcmp(k, "busca_arquivos")) U.p.spot_files = n != 0;
         else if(!strcmp(k, "login_usuario")) snprintf(U.p.autologin_user, sizeof U.p.autologin_user, "%s", v);
         else if(!strcmp(k, "fixados")) {
             pins_seen = true;
@@ -641,6 +655,9 @@ void prefs_save(void)
     fprintf(f, "teclado=%d\n", U.p.keymap);
     fprintf(f, "login_auto=%d\n", U.p.autologin);
     fprintf(f, "login_usuario=%s\n", U.p.autologin_user);
+    fprintf(f, "relogio_24h=%d\nrelogio_dia=%d\nrelogio_data=%d\nrelogio_segundos=%d\n",
+            U.p.clock_24h, U.p.clock_weekday, U.p.clock_date, U.p.clock_seconds);
+    fprintf(f, "titulo_duplo=%d\nnao_perturbe=%d\nbusca_arquivos=%d\n", U.p.title_dbl, U.p.dnd, U.p.spot_files);
     fprintf(f, "fixados=");
     for(int i = 0; i < U.p.n_pins; i++) fprintf(f, "%s%s", i ? "," : "", U.p.pins[i]);
     fprintf(f, "\n");

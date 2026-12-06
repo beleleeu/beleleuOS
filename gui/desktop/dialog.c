@@ -344,7 +344,8 @@ void ui_notify(const char * icon, const char * title, const char * text)
     else n->when[0] = 0;
     shell_notif_changed();
 
-    if(!U.overlay) return;
+    /* nao perturbe: fica so na central (sino), sem aviso na tela */
+    if(!U.overlay || U.p.dnd) return;
     if(!g_toasts) {
         g_toasts = ui_box(U.overlay);
         lv_obj_set_size(g_toasts, S(320), LV_SIZE_CONTENT);
@@ -354,19 +355,35 @@ void ui_notify(const char * icon, const char * title, const char * text)
     }
     if(lv_obj_get_child_count(g_toasts) >= 3) lv_obj_delete(lv_obj_get_child(g_toasts, 0));
     lv_obj_t * t = ui_box(g_toasts);
-    ui_panel(t, S(10));
+    /* cartao de vidro arredondado como as notificacoes do Mac: icone num
+     * quadradinho colorido, titulo, texto e "agora" a direita */
+    ui_glass(t, S(16));
+    if(ui_shadow_on()) {
+        lv_obj_set_style_shadow_width(t, S(22), 0);
+        lv_obj_set_style_shadow_offset_y(t, S(4), 0);
+        lv_obj_set_style_shadow_opa(t, U.p.theme == 1 ? LV_OPA_20 : LV_OPA_40, 0);
+        lv_obj_set_style_shadow_color(t, lv_color_black(), 0);
+    }
     lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE | NO_HOVER);
     lv_obj_set_size(t, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(t, S(12), 0);
     lv_obj_set_flex_flow(t, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(t, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_column(t, S(10), 0);
-    ui_label(t, n->icon, U.f_big, TX_ACCENT);
+    {
+        uint32_t a = ui_accent();
+        uint32_t a2 = (((a >> 16) & 255) * 7 / 10) << 16 | (((a >> 8) & 255) * 7 / 10) << 8 | (a & 255) * 7 / 10;
+        ui_icon_tile(t, n->icon, a, a2, S(34));
+    }
     lv_obj_t * col = ui_col(t, S(2));
     lv_obj_set_flex_grow(col, 1);
     lv_obj_set_width(col, 1);
-    lv_obj_t * tl = ui_label(col, n->title, U.f_semi, TX_NORMAL);
-    lv_obj_set_width(tl, lv_pct(100));
+    lv_obj_t * hr = ui_row(col, S(6));
+    lv_obj_t * tl = ui_label(hr, n->title, U.f_semi, TX_NORMAL);
+    lv_obj_set_flex_grow(tl, 1);
+    lv_obj_set_width(tl, 1);
     lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);
+    ui_label(hr, "agora", U.f_small, TX_DIM);
     if(n->text[0]) ui_text(col, n->text, true);
     lv_timer_t * tm_ = lv_timer_create(toast_del_cb, 4500, t);
     lv_timer_set_repeat_count(tm_, 1);

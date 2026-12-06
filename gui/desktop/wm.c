@@ -8,6 +8,7 @@
  * As janelas sao solidas: o LVGL nao desenha o que fica coberto por elas.
  */
 #include "ui.h"
+#include "src/misc/lv_area_private.h"   /* lv_area_is_point_on */
 #include <stdlib.h>
 #include <string.h>
 
@@ -100,13 +101,44 @@ static void clamp_pos(ui_win_t * w, int32_t * x, int32_t * y)
     if(*y > U.h - S(60)) *y = U.h - S(60);
 }
 
-/* ---------------------------------------------------------------- foco */
+/* ------------------------------------------------- botoes do titulo (Mac) */
+
+/* fechar, minimizar, zoom: bolinhas coloridas a esquerda; o simbolo so
+ * aparece com o mouse em cima do grupo, e janela sem foco fica cinza */
+static const uint32_t TL_COL[3] = { 0xFF5F57, 0xFEBC2E, 0x28C840 };
+static const uint32_t TL_EDGE[3] = { 0xE0443E, 0xDEA123, 0x1AAB29 };
+static const char * const TL_SYM[3] = { "\xC3\x97", "\xE2\x80\x93", "+" };   /* x  -  + */
+
+static bool theme_light(void)
+{
+    uint32_t c = T()->window;
+    return ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255) > 384;
+}
+
+static void tl_paint(lv_obj_t * grp, bool active, bool hover)
+{
+    if(!grp) return;
+    for(int i = 0; i < 3; i++) {
+        lv_obj_t * b = lv_obj_get_child(grp, i);
+        if(!b) return;
+        bool col = active || hover;
+        uint32_t off = theme_light() ? 0xCDCDD1 : 0x4A4A4F;
+        lv_obj_set_style_bg_color(b, C(col ? TL_COL[i] : off), 0);
+        lv_obj_set_style_border_color(b, C(col ? TL_EDGE[i] : off), 0);
+        lv_obj_t * l = lv_obj_get_child(b, 0);
+        if(l) {
+            if(hover) lv_obj_remove_flag(l, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
 
 static void set_active_look(ui_win_t * w, bool active)
 {
     if(!w || !w->title_lbl) return;
     if(active) lv_obj_remove_style(w->title_lbl, ui_st_dim(), 0);
     else lv_obj_add_style(w->title_lbl, ui_st_dim(), 0);
+    tl_paint(w->btn_max ? lv_obj_get_parent(w->btn_max) : NULL, active, false);
 }
 
 static void keyboard_to(ui_win_t * w)
@@ -222,14 +254,12 @@ void wm_toggle_max(ui_win_t * w)
         lv_obj_get_coords(w->obj, &w->saved);
         w->maximized = true;
         apply_max(w);
-        if(w->btn_max) lv_label_set_text(lv_obj_get_child(w->btn_max, 0), IC_WIN_RESTORE);
     }
     else {
         w->maximized = false;
         lv_obj_set_pos(w->obj, w->saved.x1, w->saved.y1);
         lv_obj_set_size(w->obj, lv_area_get_width(&w->saved), lv_area_get_height(&w->saved));
-        lv_obj_set_style_radius(w->obj, S(10), 0);
-        if(w->btn_max) lv_label_set_text(lv_obj_get_child(w->btn_max, 0), IC_WIN_MAX);
+        lv_obj_set_style_radius(w->obj, S(12), 0);
     }
     lv_obj_update_layout(w->obj);
     if(w->on_resize) w->on_resize(w);
@@ -264,7 +294,9 @@ static void title_press_cb(lv_event_t * e)
 static void title_click_cb(lv_event_t * e)
 {
     ui_win_t * w = win_of(e);
-    if(ui_double_click(lv_event_get_current_target(e))) wm_toggle_max(w);
+    if(!ui_double_click(lv_event_get_current_target(e))) return;
+    if(U.p.title_dbl == 0) wm_toggle_max(w);         /* Ajustes > Janelas */
+    else if(U.p.title_dbl == 1) wm_minimize(w);
 }
 
 static void title_drag_cb(lv_event_t * e)
@@ -329,18 +361,49 @@ static void btn_close_cb(lv_event_t * e) { wm_request_close(win_of(e)); }
 static void btn_min_cb(lv_event_t * e) { wm_minimize(win_of(e)); }
 static void btn_max_cb(lv_event_t * e) { wm_toggle_max(win_of(e)); }
 
-static lv_obj_t * title_btn(lv_obj_t * parent, const char * icon, lv_event_cb_t cb, ui_win_t * w, bool danger)
+static void tl_hover_cb(lv_event_t * e)
 {
-    lv_obj_t * b = ui_button(parent, S(6), cb, w);
-    lv_obj_set_size(b, S(30), S(24));
-    lv_obj_t * l = ui_label(b, icon, U.f_small, TX_DIM);
-    lv_obj_center(l);
-    if(danger) {
-        lv_obj_set_style_bg_color(b, C(0xD9454B), LV_STATE_HOVERED);
-        lv_obj_set_style_bg_color(b, C(0xB53338), LV_STATE_PRESSED);
-        lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
+    ui_win_t * w = win_of(e);
+    lv_obj_t * grp = w->btn_max ? lv_obj_get_parent(w->btn_max) : NULL;
+    if(!grp) return;
+    bool in = lv_event_get_code(e) == LV_EVENT_HOVER_OVER;
+    if(!in) {
+        /* saiu de uma bolinha: ainda dentro do grupo? */
+        lv_indev_t * id = lv_indev_active();
+        lv_point_t p;
+        lv_area_t a;
+        if(id) {
+            lv_indev_get_point(id, &p);
+            lv_obj_get_coords(grp, &a);
+            in = lv_area_is_point_on(&a, &p, 0);
+        }
     }
-    lv_group_remove_obj(b);     /* Tab percorre o conteudo, nao a barra de titulo */
+    tl_paint(grp, w == wm_active() || in, in);
+}
+
+static lv_obj_t * title_btn(lv_obj_t * parent, int kind, lv_event_cb_t cb, ui_win_t * w)
+{
+    lv_obj_t * b = lv_obj_create(parent);
+    lv_obj_remove_style_all(b);
+    int32_t d = S(13);
+    lv_obj_set_size(b, d, d);
+    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(b, 1, 0);
+    lv_obj_set_style_bg_color(b, C(TL_COL[kind]), 0);
+    lv_obj_set_style_border_color(b, C(TL_EDGE[kind]), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_70, LV_STATE_PRESSED);
+    lv_obj_set_ext_click_area(b, S(4));
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, w);
+    lv_obj_add_event_cb(b, tl_hover_cb, LV_EVENT_HOVER_OVER, w);
+    lv_obj_add_event_cb(b, tl_hover_cb, LV_EVENT_HOVER_LEAVE, w);
+    lv_obj_t * l = lv_label_create(b);
+    lv_label_set_text(l, TL_SYM[kind]);
+    lv_obj_set_style_text_font(l, U.f_small, 0);
+    lv_obj_set_style_text_color(l, C(kind == 0 ? 0x4C0002 : kind == 1 ? 0x7A4A00 : 0x0A5A12), 0);
+    lv_obj_align(l, LV_ALIGN_CENTER, 0, -1);
+    lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
     return b;
 }
 
@@ -383,7 +446,7 @@ ui_win_t * wm_open(int app, const char * title)
     lv_obj_t * o = ui_box(U.wins);
     w->obj = o;
     lv_obj_set_size(o, ww, wh);
-    ui_panel(o, S(10));
+    ui_panel(o, S(12));
     lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE | NO_HOVER);
     lv_obj_set_flex_flow(o, LV_FLEX_FLOW_COLUMN);
     clamp_pos(w, &x, &y);
@@ -392,26 +455,34 @@ ui_win_t * wm_open(int app, const char * title)
     w->group = lv_group_create();
     lv_group_set_wrap(w->group, true);
 
-    /* barra de titulo */
+    /* barra de titulo no estilo do Mac: fechar/minimizar/zoom a esquerda,
+     * titulo centralizado, sem icone */
     lv_obj_t * tb = ui_box(o);
-    lv_obj_set_size(tb, lv_pct(100), S(36));
+    lv_obj_set_size(tb, lv_pct(100), S(38));
     lv_obj_add_flag(tb, LV_OBJ_FLAG_CLICKABLE | NO_HOVER);
     lv_obj_add_event_cb(tb, title_press_cb, LV_EVENT_PRESSED, w);
     lv_obj_add_event_cb(tb, title_drag_cb, LV_EVENT_PRESSING, w);
     lv_obj_add_event_cb(tb, title_click_cb, LV_EVENT_CLICKED, w);
-    lv_obj_set_flex_flow(tb, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(tb, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_left(tb, S(12), 0);
-    lv_obj_set_style_pad_right(tb, S(6), 0);
-    lv_obj_set_style_pad_column(tb, S(8), 0);
-    ui_label(tb, ui_apps[app].icon, U.f_base, TX_ACCENT);
+    ui_set_group(NULL);
+    lv_obj_t * grp = ui_box(tb);
+    lv_obj_set_size(grp, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(grp, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(grp, S(8), 0);
+    lv_obj_set_style_pad_all(grp, S(3), 0);
+    lv_obj_add_flag(grp, LV_OBJ_FLAG_CLICKABLE | NO_HOVER);
+    lv_obj_add_event_cb(grp, tl_hover_cb, LV_EVENT_HOVER_OVER, w);
+    lv_obj_add_event_cb(grp, tl_hover_cb, LV_EVENT_HOVER_LEAVE, w);
+    lv_obj_add_flag(grp, LV_OBJ_FLAG_FLOATING);
+    lv_obj_align(grp, LV_ALIGN_LEFT_MID, S(10) - S(78), 0);
+    title_btn(grp, 0, btn_close_cb, w);
+    title_btn(grp, 1, btn_min_cb, w);
+    w->btn_max = title_btn(grp, 2, btn_max_cb, w);
     w->title_lbl = ui_label(tb, title ? title : ui_apps[app].name, U.f_semi, TX_NORMAL);
     lv_label_set_long_mode(w->title_lbl, LV_LABEL_LONG_DOT);
-    lv_obj_set_flex_grow(w->title_lbl, 1);
-    ui_set_group(NULL);
-    title_btn(tb, IC_WIN_MIN, btn_min_cb, w, false);
-    w->btn_max = title_btn(tb, IC_WIN_MAX, btn_max_cb, w, false);
-    title_btn(tb, IC_CLOSE, btn_close_cb, w, true);
+    lv_obj_set_style_text_align(w->title_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_pad_hor(tb, S(78), 0);     /* titulo centrado sem cobrir as bolinhas */
+    lv_obj_set_width(w->title_lbl, lv_pct(100));
+    lv_obj_align(w->title_lbl, LV_ALIGN_LEFT_MID, 0, 0);
     ui_sep(o);
 
     w->body = ui_box(o);
