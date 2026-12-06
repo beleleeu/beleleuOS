@@ -1,0 +1,20 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisablePocket": true,
+    "DontCheckDefaultBrowser": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "UserMessaging": { "ExtensionRecommendations": false, "FeatureRecommendations": false, "MoreFromMozilla": false, "SkipOnboarding": true },
+    "FirefoxHome": { "SponsoredTopSites": false, "SponsoredPocket": false, "Pocket": false, "Snippets": false },
+    "Preferences": {
+      "browser.tabs.unloadOnLowMemory": { "Value": true, "Status": "default" },
+      "dom.ipc.processCount": { "Value": 4, "Status": "default" },
+      "browser.sessionstore.interval": { "Value": 60000, "Status": "default" },
+      "browser.cache.disk.capacity": { "Value": 262144, "Status": "default" },
+      "media.ffmpeg.vaapi.enabled": { "Value": true, "Status": "default" },
+      "widget.gtk.overlay-scrollbars.enabled": { "Value": true, "Status": "default" }
+    }
+  }
+}

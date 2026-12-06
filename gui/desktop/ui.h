@@ -63,6 +63,11 @@ typedef struct {
     char autologin_user[32];
     char pins[MAX_APPS][16]; /* ids dos apps na dock, na ordem */
     int n_pins;
+    /* barra de menus: relogio */
+    bool clock_24h, clock_weekday, clock_date, clock_seconds;
+    int title_dbl;           /* clique duplo no titulo: 0 maximiza, 1 minimiza, 2 nada */
+    bool dnd;                /* nao perturbe: notificacoes vao so para a central */
+    bool spot_files;         /* Spotlight procura arquivos da pasta pessoal */
 } prefs_t;
 
 typedef struct {
@@ -111,6 +116,8 @@ void ui_ext_launch(int app);
 void ui_ext_click(int app, bool toggle); /* foca (toggle: ou minimiza se em foco) ou abre */
 void ui_ext_close(int app);            /* pede para fechar todas as janelas */
 const char * ui_ext_active_name(void); /* nome do app externo em foco ou NULL */
+void ui_ext_minimize_others(int keep); /* "Ocultar os outros" */
+void ui_ext_show_all(void);            /* "Mostrar todos" */
 
 /* chamadas pelo backend Wayland (wl.c) */
 typedef struct {
@@ -313,6 +320,11 @@ void shell_toggle_menu(void);
 void shell_pointer_moved(int32_t x, int32_t y);   /* auto-ocultar a dock */
 int32_t shell_top_h(void);
 void control_center_open(void);      /* control.c */
+void spotlight_toggle(void);         /* spotlight.c: busca (Ctrl+Espaco) */
+bool spotlight_open(void);
+void shell_launchpad_toggle(void);   /* grade de apps em tela cheia */
+void shell_shortcuts_help(void);     /* janela "Atalhos de teclado" */
+void shell_clock_changed(void);      /* formato do relogio mudou */
 int32_t shell_bottom_reserved(void);
 void labwc_sync_margins(void);       /* Wayland: <margin> do labwc = barra + dock */
 void shell_exit_session(void);       /* volta para a tela de entrada */

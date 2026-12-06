@@ -145,7 +145,7 @@ static void btn_cb(lv_event_t * e)
 {
     ui_win_t * w = lv_event_get_user_data(e);
     lv_obj_t * b = lv_event_get_current_target(e);
-    press(w->data, lv_label_get_text(lv_obj_get_child(b, 0)));
+    press(w->data, lv_obj_get_user_data(b));
 }
 
 static bool on_key(ui_win_t * w, uint32_t key, const char * utf8, int mods)
@@ -178,43 +178,73 @@ void app_calc(ui_win_t * w, const char * arg)
     w->on_close = on_close;
 
     lv_obj_t * body = w->body;
+    /* visual de calculadora de bolso: fundo grafite, teclas redondas, operadores laranja */
+    lv_obj_set_style_bg_opa(body, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(body, C(0x1C1C1E), 0);
+    lv_obj_set_style_radius(body, S(12), 0);       /* cantos de baixo seguem os da janela */
+    lv_obj_t * fill = ui_box(body);                 /* topo reto, colado na barra de titulo */
+    lv_obj_add_flag(fill, LV_OBJ_FLAG_FLOATING);
+    lv_obj_set_size(fill, S(400), S(14));            /* sobra e cortada pelo corpo */
+    lv_obj_set_pos(fill, -S(14), -S(14));
+    lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(fill, C(0x1C1C1E), 0);
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_all(body, S(12), 0);
-    lv_obj_set_style_pad_row(body, S(8), 0);
+    lv_obj_set_flex_align(body, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_all(body, S(14), 0);
+    lv_obj_set_style_pad_row(body, S(4), 0);
 
     c->hist = ui_col(body, S(2));
+    lv_obj_set_width(c->hist, lv_pct(100));
     lv_obj_set_flex_align(c->hist, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-    lv_obj_set_height(c->hist, S(40));
+    lv_obj_set_flex_grow(c->hist, 1);
     lv_obj_remove_flag(c->hist, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_flex_flow(c->hist, LV_FLEX_FLOW_COLUMN_REVERSE);
+    lv_obj_set_style_text_color(c->hist, C(0x8E8E93), 0);
 
-    c->expr_lbl = ui_label(body, "0", U.f_title, TX_NORMAL);
-    lv_obj_set_width(c->expr_lbl, lv_pct(100));
-    lv_obj_set_style_text_align(c->expr_lbl, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_label_set_long_mode(c->expr_lbl, LV_LABEL_LONG_DOT);
-    c->res_lbl = ui_label(body, "", U.f_big, TX_ACCENT);
+    c->res_lbl = ui_label(body, "", U.f_big, TX_NORMAL);
     lv_obj_set_width(c->res_lbl, lv_pct(100));
     lv_obj_set_style_text_align(c->res_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_color(c->res_lbl, C(0x8E8E93), 0);
+    c->expr_lbl = ui_label(body, "0", U.f_huge, TX_NORMAL);
+    lv_obj_set_width(c->expr_lbl, lv_pct(100));
+    lv_obj_set_style_text_align(c->expr_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_color(c->expr_lbl, lv_color_white(), 0);
+    lv_label_set_long_mode(c->expr_lbl, LV_LABEL_LONG_DOT);
 
+    int32_t bs = S(54), gap = S(10);
     lv_obj_t * grid = ui_box(body);
-    lv_obj_set_width(grid, lv_pct(100));
-    lv_obj_set_flex_grow(grid, 1);
-    static const int32_t cols[] = { LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST };
-    static const int32_t rows[] = { LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1),
-                                    LV_GRID_TEMPLATE_LAST };
+    lv_obj_set_size(grid, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_top(grid, S(8), 0);
+    static int32_t cols[5], rows[6];
+    for(int i = 0; i < 4; i++) cols[i] = bs;
+    cols[4] = LV_GRID_TEMPLATE_LAST;
+    for(int i = 0; i < 5; i++) rows[i] = bs;
+    rows[5] = LV_GRID_TEMPLATE_LAST;
     lv_obj_set_grid_dsc_array(grid, cols, rows);
-    lv_obj_set_style_pad_row(grid, S(6), 0);
-    lv_obj_set_style_pad_column(grid, S(6), 0);
-    static const char * K[] = { "C", "(", ")", "/", "7", "8", "9", "x", "4", "5", "6", "-",
-                                "1", "2", "3", "+", "0", ",", "<", "=" };
+    lv_obj_set_style_pad_row(grid, gap, 0);
+    lv_obj_set_style_pad_column(grid, gap, 0);
+    /* rotulo mostrado / tecla enviada */
+    static const char * K[] = { "C", "(", ")", "÷", "7", "8", "9", "×", "4", "5", "6", "-",
+                                "1", "2", "3", "+", "0", ",", "%", "=" };
+    static const char * V[] = { "C", "(", ")", "/", "7", "8", "9", "x", "4", "5", "6", "-",
+                                "1", "2", "3", "+", "0", ",", "%", "=" };
     for(int i = 0; i < 20; i++) {
-        bool op = strchr("/x-+", K[i][0]) && K[i][1] == 0;
-        bool eq = !strcmp(K[i], "=");
-        lv_obj_t * b = ui_btn_text(grid, NULL, K[i], eq, btn_cb, w);
+        bool op = i % 4 == 3;
+        bool fn = i < 3;
+        uint32_t bg = op ? 0xFF9F0A : fn ? 0x5C5C5F : 0x333336;
+        uint32_t hv = op ? 0xFFB340 : fn ? 0x737376 : 0x4A4A4D;
+        uint32_t pr = op ? 0xCC7F08 : fn ? 0x8A8A8D : 0x636366;
+        lv_obj_t * b = ui_button(grid, LV_RADIUS_CIRCLE, btn_cb, w);
+        lv_obj_set_user_data(b, (void *)V[i]);
         lv_obj_set_grid_cell(b, LV_GRID_ALIGN_STRETCH, i % 4, 1, LV_GRID_ALIGN_STRETCH, i / 4, 1);
-        lv_obj_t * l = lv_obj_get_child(b, 0);
-        lv_obj_set_style_text_font(l, U.f_big, 0);
-        if(op) lv_obj_add_style(l, ui_st_accent(), 0);
+        lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(b, 0, 0);
+        lv_obj_set_style_bg_color(b, C(bg), 0);
+        lv_obj_set_style_bg_color(b, C(hv), LV_STATE_HOVERED);
+        lv_obj_set_style_bg_color(b, C(pr), LV_STATE_PRESSED);
+        lv_obj_t * l = ui_label(b, K[i], U.f_title, TX_NORMAL);
+        lv_obj_set_style_text_color(l, lv_color_white(), 0);
+        lv_obj_center(l);
     }
     show(c);
 }

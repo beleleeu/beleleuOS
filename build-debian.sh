@@ -102,7 +102,7 @@ PKGS=(
   firmware-linux-free
   # sessao grafica
   labwc xwayland xdg-desktop-portal-wlr xdg-utils
-  fonts-dejavu-core fonts-noto-core
+  fonts-dejavu-core fonts-noto-core fonts-inter fontconfig dmz-cursor-theme
   # apps que ja vem
   firefox-esr firefox-esr-l10n-pt-br
   # som, rede
@@ -153,7 +153,10 @@ say "overlay (sessao labwc, Loja)"
 cp -a "$ROOT/debian/overlay/." "$CH/"
 chmod 0755 "$CH/usr/bin/bpkg" "$CH/usr/bin/beleleu-wl-session" "$CH/usr/bin/beleleu-desktop-loop" \
            "$CH/usr/lib/beleleu/beleleu-pkg" "$CH/usr/share/beleleu/labwc/autostart"
-chmod 0644 "$CH/etc/profile.d/beleleu-session.sh"
+chmod 0644 "$CH/etc/profile.d/beleleu-session.sh" "$CH/etc/fonts/local.conf" \
+           "$CH/usr/lib/firefox-esr/distribution/policies.json" \
+           "$CH/etc/systemd/journald.conf.d/90-beleleu.conf"
+chmod -R a+rX "$CH/usr/share/themes/beleleu"
 chown root:root "$CH/etc/sudoers.d/beleleu-loja"
 chmod 0440 "$CH/etc/sudoers.d/beleleu-loja"
 in_ch visudo -cf /etc/sudoers.d/beleleu-loja || die "regra do sudo invalida"
@@ -162,9 +165,25 @@ in_ch visudo -cf /etc/sudoers.d/beleleu-loja || die "regra do sudo invalida"
     sed -i 's/\r$//' "$CH/${f#./}"
 done
 
+in_ch fc-cache -f >/dev/null
+
 # ------------------------------------------------------------- usuario
 say "usuario $USER_NAME (entra sozinho no tty1)"
-mkdir -p "$CH"/etc/skel/{Desktop,Documentos,Imagens,Downloads,Musicas}
+mkdir -p "$CH"/etc/skel/{Desktop,Documentos,Imagens,Downloads,Musicas} \
+         "$CH"/etc/skel/.config/gtk-3.0 "$CH"/etc/skel/.config/gtk-4.0 "$CH"/etc/skel/.icons/default
+# apps GTK (Firefox, GIMP...) no tema escuro, com a mesma fonte e cursor da interface
+for v in 3.0 4.0; do
+cat > "$CH/etc/skel/.config/gtk-$v/settings.ini" <<'EOF'
+[Settings]
+gtk-application-prefer-dark-theme=1
+gtk-font-name=Inter 10
+gtk-cursor-theme-name=DMZ-Black
+gtk-cursor-theme-size=24
+gtk-enable-animations=false
+gtk-decoration-layout=close,minimize,maximize:
+EOF
+done
+printf '[Icon Theme]\nInherits=DMZ-Black\n' > "$CH/etc/skel/.icons/default/index.theme"
 GROUPS_OK=$(for g in sudo audio video input render netdev; do
     if in_ch getent group "$g" >/dev/null; then printf '%s,' "$g"; fi; done)
 in_ch useradd -m -s /bin/bash -G "${GROUPS_OK%,}" "$USER_NAME"
@@ -202,6 +221,9 @@ cat > "$CH/etc/default/earlyoom" <<'EOF'
 EARLYOOM_ARGS="-m 4 -s 10 -r 0 --avoid ^(labwc|beleleuOS_GUI|Xwayland|systemd|pipewire|wireplumber)$"
 EOF
 in_ch systemctl enable NetworkManager zramswap earlyoom
+# nada de tarefas pesadas em segundo plano num sistema "live" de 4 GB
+in_ch systemctl mask apt-daily.timer apt-daily-upgrade.timer man-db.timer e2scrub_all.timer \
+                    fstrim.timer >/dev/null 2>&1 || true
 
 # ------------------------------------------------------------- limpeza
 say "limpando"
@@ -223,14 +245,14 @@ mksquashfs "$CH" "$ISO/live/filesystem.squashfs" -comp zstd -Xcompression-level 
     -e boot/vmlinuz-"$KVER" -e boot/initrd.img-"$KVER"
 
 cat > "$ISO/boot/grub/grub.cfg" <<'EOF'
-set timeout=5
+set timeout=3
 set default=0
 menuentry "beleleuOS" {
-    linux /live/vmlinuz boot=live persistence persistence-label=BELELEU_DATA quiet
+    linux /live/vmlinuz boot=live persistence persistence-label=BELELEU_DATA quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto
     initrd /live/initrd.img
 }
 menuentry "beleleuOS (sem salvar nada)" {
-    linux /live/vmlinuz boot=live quiet
+    linux /live/vmlinuz boot=live quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto
     initrd /live/initrd.img
 }
 menuentry "beleleuOS - recuperacao (modo texto)" {

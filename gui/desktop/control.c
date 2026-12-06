@@ -278,7 +278,7 @@ static void radios_read(void)
 
 static void reopen_async(void * u) { LV_UNUSED(u); control_center_open(); }
 
-enum { T_WIFI, T_BT, T_DARK, T_SAVE, T_GLASS, T_SETTINGS };
+enum { T_WIFI, T_BT, T_DARK, T_SAVE, T_GLASS, T_DND, T_SETTINGS };
 
 static void apply_async(void * u)
 {
@@ -301,6 +301,9 @@ static void apply_async(void * u)
             break;
         case T_GLASS:
             U.p.liquid = U.p.liquid == LIQUID_OFF ? LIQUID_FULL : LIQUID_OFF;
+            break;
+        case T_DND:
+            U.p.dnd = !U.p.dnd;
             break;
     }
     if(what >= T_DARK) {
@@ -497,7 +500,11 @@ void control_center_open(void)
     tile(grid, T_SAVE, IC_LEAF, "Economia", eco ? "Sem efeitos" : "Desligada", eco);
     bool glass = U.p.liquid != LIQUID_OFF && !eco;
     tile(grid, T_GLASS, IC_DROP, "Vidro", eco ? "Pausado na economia" : glass ? "Ligado" : "Desligado", glass);
+    tile(grid, T_DND, IC_BELL, "Não perturbe", U.p.dnd ? "Avisos silenciados" : "Desligado", U.p.dnd);
     tile(grid, T_SETTINGS, IC_COG, "Ajustes", "Tudo do sistema", false);
+    /* numero impar de cartoes: o ultimo ocupa a linha inteira (sem buraco) */
+    uint32_t nt = lv_obj_get_child_count(grid);
+    if(nt % 2) lv_obj_set_width(lv_obj_get_child(grid, nt - 1), lv_pct(100));
 
     if(CC.bl_dir[0]) {
         lv_obj_t * c = card(p, "Tela");

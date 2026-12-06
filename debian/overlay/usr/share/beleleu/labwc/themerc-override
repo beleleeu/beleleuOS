@@ -1,7 +1,10 @@
 # Cores das bordas/barras de titulo do labwc combinando com a interface
 # (tema escuro, destaque azul). Chaves: labwc-theme(5).
 border.width: 1
-padding.height: 4
+padding.height: 6
+window.button.width: 20
+window.button.spacing: 2
+window.titlebar.padding.width: 8
 window.active.border.color: #3b82f6
 window.inactive.border.color: #2a2e37
 window.active.title.bg.color: #1c1f26

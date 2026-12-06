@@ -299,6 +299,19 @@ void ui_ext_click(int app, bool toggle)
     }
 }
 
+void ui_ext_minimize_others(int keep)
+{
+    if(!g_ops.minimize) return;
+    for(int i = 0; i < g_nxw; i++)
+        if(g_xw[i].app != keep && !g_xw[i].minimized) g_ops.minimize(g_xw[i].h);
+}
+
+void ui_ext_show_all(void)
+{
+    if(!g_ops.activate) return;
+    for(int i = 0; i < g_nxw; i++) if(g_xw[i].minimized) g_ops.activate(g_xw[i].h);
+}
+
 void ui_ext_close(int app)
 {
     if(!g_ops.close) return;

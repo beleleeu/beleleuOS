@@ -13,12 +13,21 @@
     <gap>6</gap>
   </core>
 
+  <!-- janelas de apps de fora (Firefox, Discord...) com o mesmo visual das
+       janelas internas: bolinhas fechar/minimizar/zoom a esquerda, titulo
+       centrado. Tema em /usr/share/themes/beleleu (versoes antigas do labwc
+       ignoram <titlebar> e ficam com o layout padrao, sem erro). -->
   <theme>
-    <cornerRadius>10</cornerRadius>
-    <font place="ActiveWindow"><name>sans</name><size>10</size><weight>bold</weight></font>
-    <font place="InactiveWindow"><name>sans</name><size>10</size></font>
-    <font place="MenuItem"><name>sans</name><size>10</size></font>
-    <font place="OnScreenDisplay"><name>sans</name><size>10</size></font>
+    <name>beleleu</name>
+    <titlebar>
+      <layout>close,iconify,max:</layout>
+      <showTitle>yes</showTitle>
+    </titlebar>
+    <cornerRadius>12</cornerRadius>
+    <font place="ActiveWindow"><name>Inter</name><size>10</size><weight>bold</weight></font>
+    <font place="InactiveWindow"><name>Inter</name><size>10</size><weight>bold</weight></font>
+    <font place="MenuItem"><name>Inter</name><size>10</size></font>
+    <font place="OnScreenDisplay"><name>Inter</name><size>10</size></font>
   </theme>
 
   <!-- faixas da tela que janelas novas/maximizadas nao ocupam:
@@ -36,8 +45,8 @@
     <default />
     <repeatRate>25</repeatRate>
     <repeatDelay>400</repeatDelay>
-    <!-- Super+E: navegador -->
-    <keybind key="W-e"><action name="Execute" command="sh -c 'exec firefox-esr || exec firefox'" /></keybind>
+    <!-- Super+B: navegador -->
+    <keybind key="W-b"><action name="Execute" command="sh -c 'exec firefox-esr || exec firefox'" /></keybind>
   </keyboard>
 
   <mouse><default /></mouse>
