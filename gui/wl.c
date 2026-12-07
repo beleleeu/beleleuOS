@@ -43,6 +43,9 @@
 void beleleu_request_exit(void);
 void beleleu_request_restart(void);
 
+#define NBUF 3
+#define NDMG 24
+
 static struct {
     struct wl_display * dpy;
     struct wl_registry * reg;
@@ -64,7 +67,24 @@ static struct {
     bool out_done;
 
     int32_t w, h, stride;
-    struct { struct wl_buffer * wb; uint8_t * data; bool busy; } buf[2];
+    /* 3 buffers na memoria compartilhada; o LVGL desenha num buffer proprio e
+     * cada quadro copia so o que mudou para um buffer livre (nunca espera) */
+    struct {
+        struct wl_buffer * wb;
+        uint8_t * data;
+        bool busy;
+        int n;                   /* areas que este buffer ainda nao tem */
+        bool full;               /* areas demais: copia a tela toda */
+        lv_area_t a[NDMG];
+    } buf[NBUF];
+    uint8_t * fb;                /* onde o LVGL desenha */
+    lv_area_t cd[NDMG];          /* dano a informar no proximo commit */
+    int cd_n;
+    bool cd_full;
+    bool present_pending;        /* quadro pronto esperando um buffer livre */
+    struct wl_callback * frame_cb;  /* o compositor avisa quando quer o proximo quadro */
+    long frame_t;
+    bool kick;
     lv_display_t * disp;
 
     bool lost;
@@ -464,58 +484,122 @@ static int shm_file(size_t size)
 static bool buffers_create(void)
 {
     size_t one = (size_t)W.stride * (size_t)W.h;
-    int fd = shm_file(one * 2);
+    int fd = shm_file(one * NBUF);
     if(fd < 0) {
         LV_LOG_ERROR("memfd para a tela falhou: %s", strerror(errno));
         return false;
     }
-    uint8_t * mem = mmap(NULL, one * 2, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    uint8_t * mem = mmap(NULL, one * NBUF, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if(mem == MAP_FAILED) {
         close(fd);
         return false;
     }
-    struct wl_shm_pool * pool = wl_shm_create_pool(W.shm, fd, (int32_t)(one * 2));
-    for(int i = 0; i < 2; i++) {
+    struct wl_shm_pool * pool = wl_shm_create_pool(W.shm, fd, (int32_t)(one * NBUF));
+    for(int i = 0; i < NBUF; i++) {
         W.buf[i].data = mem + one * (size_t)i;
         W.buf[i].wb = wl_shm_pool_create_buffer(pool, (int32_t)(one * (size_t)i), W.w, W.h, W.stride, WL_SHM_FORMAT_XRGB8888);
         wl_buffer_add_listener(W.buf[i].wb, &BUF_LISTENER, (void *)(intptr_t)i);
+        W.buf[i].full = true;    /* conteudo inicial indefinido */
     }
     wl_shm_pool_destroy(pool);   /* os buffers continuam validos */
     close(fd);
+    W.fb = aligned_alloc(64, (one + 63) & ~(size_t)63);
+    if(!W.fb) return false;
+    memset(W.fb, 0, one);
     return true;
 }
 
-/* espera o compositor devolver o buffer i (o LVGL vai desenhar nele) */
-static void wait_release(int i)
+static bool area_in(const lv_area_t * a, const lv_area_t * h)
 {
-    long t0 = now_ms();
-    while(W.buf[i].busy && !W.lost) {
-        if(wl_display_dispatch_pending(W.dpy) < 0) { W.lost = true; break; }
-        if(!W.buf[i].busy) break;
-        if(wl_display_prepare_read(W.dpy) != 0) continue;
-        wl_display_flush(W.dpy);
-        struct pollfd pf = { .fd = wl_display_get_fd(W.dpy), .events = POLLIN };
-        if(poll(&pf, 1, 30) > 0) {
-            if(wl_display_read_events(W.dpy) < 0) { W.lost = true; break; }
-        }
-        else wl_display_cancel_read(W.dpy);
-        /* compositor travado: segue (no pior caso um quadro rasga) */
-        if(now_ms() - t0 > 200) break;
+    return a->x1 >= h->x1 && a->y1 >= h->y1 && a->x2 <= h->x2 && a->y2 <= h->y2;
+}
+
+static void dmg_add(lv_area_t * list, int * n, bool * full, const lv_area_t * a)
+{
+    if(*full) return;
+    for(int i = 0; i < *n; i++) {
+        if(area_in(a, &list[i])) return;          /* ja coberta */
+        if(area_in(&list[i], a)) { list[i] = *a; return; }
     }
+    if(*n >= NDMG) { *full = true; return; }
+    list[(*n)++] = *a;
+}
+
+static void copy_area(uint8_t * dst, const lv_area_t * a)
+{
+    int32_t x1 = LV_MAX(a->x1, 0), y1 = LV_MAX(a->y1, 0);
+    int32_t x2 = LV_MIN(a->x2, W.w - 1), y2 = LV_MIN(a->y2, W.h - 1);
+    if(x2 < x1 || y2 < y1) return;
+    size_t off = (size_t)y1 * (size_t)W.stride + (size_t)x1 * 4, len = (size_t)(x2 - x1 + 1) * 4;
+    for(int32_t y = y1; y <= y2; y++, off += (size_t)W.stride) memcpy(dst + off, W.fb + off, len);
+}
+
+static void frame_done(void * d, struct wl_callback * cb, uint32_t t);
+static const struct wl_callback_listener FRAME_LISTENER = { .done = frame_done };
+
+static void refr_hold(bool hold)
+{
+    lv_timer_t * t = W.disp ? lv_display_get_refr_timer(W.disp) : NULL;
+    if(!t) return;
+    if(hold) lv_timer_pause(t);
+    else {
+        lv_timer_resume(t);
+        lv_timer_ready(t);       /* desenha ja o que acumulou */
+        W.kick = true;           /* e o poll nao pode dormir antes disso */
+    }
+}
+
+static void frame_done(void * d, struct wl_callback * cb, uint32_t t)
+{
+    LV_UNUSED(d); LV_UNUSED(t);
+    wl_callback_destroy(cb);
+    if(cb == W.frame_cb) {
+        W.frame_cb = NULL;
+        refr_hold(false);
+    }
+}
+
+/* manda o quadro desenhado ao compositor num buffer livre */
+static void present(void)
+{
+    int b = -1;
+    for(int i = 0; i < NBUF; i++)
+        if(!W.buf[i].busy) { b = i; break; }
+    if(b < 0) {                  /* todos com o compositor: tenta quando um voltar */
+        W.present_pending = true;
+        return;
+    }
+    W.present_pending = false;
+    lv_area_t all = { 0, 0, W.w - 1, W.h - 1 };
+    if(W.buf[b].full) copy_area(W.buf[b].data, &all);
+    else for(int i = 0; i < W.buf[b].n; i++) copy_area(W.buf[b].data, &W.buf[b].a[i]);
+    W.buf[b].n = 0;
+    W.buf[b].full = false;
+
+    wl_surface_attach(W.surf, W.buf[b].wb, 0, 0);
+    if(W.cd_full) wl_surface_damage_buffer(W.surf, 0, 0, W.w, W.h);
+    else for(int i = 0; i < W.cd_n; i++)
+            wl_surface_damage_buffer(W.surf, W.cd[i].x1, W.cd[i].y1,
+                                     lv_area_get_width(&W.cd[i]), lv_area_get_height(&W.cd[i]));
+    W.cd_n = 0;
+    W.cd_full = false;
+    if(W.frame_cb) wl_callback_destroy(W.frame_cb);
+    W.frame_cb = wl_surface_frame(W.surf);
+    wl_callback_add_listener(W.frame_cb, &FRAME_LISTENER, NULL);
+    W.frame_t = now_ms();
+    wl_surface_commit(W.surf);
+    W.buf[b].busy = true;
+    wl_display_flush(W.dpy);
+    refr_hold(true);             /* o proximo quadro so quando a tela pedir */
 }
 
 static void flush_cb(lv_display_t * disp, const lv_area_t * a, uint8_t * px)
 {
+    LV_UNUSED(px);
     if(!W.lost) {
-        wl_surface_damage_buffer(W.surf, a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a));
-        if(lv_display_flush_is_last(disp)) {
-            int i = px == W.buf[1].data ? 1 : 0;
-            wl_surface_attach(W.surf, W.buf[i].wb, 0, 0);
-            wl_surface_commit(W.surf);
-            W.buf[i].busy = true;
-            wl_display_flush(W.dpy);
-            wait_release(!i);    /* o proximo quadro e desenhado no outro */
-        }
+        for(int i = 0; i < NBUF; i++) dmg_add(W.buf[i].a, &W.buf[i].n, &W.buf[i].full, a);
+        dmg_add(W.cd, &W.cd_n, &W.cd_full, a);
+        if(lv_display_flush_is_last(disp)) present();
     }
     lv_display_flush_ready(disp);
 }
@@ -574,7 +658,7 @@ lv_display_t * wlb_display_create(void)
     lv_display_t * d = lv_display_create(W.w, W.h);
     if(!d) return NULL;
     lv_display_set_color_format(d, LV_COLOR_FORMAT_XRGB8888);
-    lv_display_set_buffers(d, W.buf[0].data, W.buf[1].data, (uint32_t)(W.stride * W.h), LV_DISPLAY_RENDER_MODE_DIRECT);
+    lv_display_set_buffers(d, W.fb, NULL, (uint32_t)(W.stride * W.h), LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(d, flush_cb);
     W.disp = d;
     ui_xw_set_ops(&XW_OPS);
@@ -592,8 +676,21 @@ void wlb_before_poll(void)
     if(wl_display_flush(W.dpy) < 0 && errno != EAGAIN) W.lost = true;
 }
 
+/* tela escondida (o compositor nao pede quadros): desenha devagar mesmo assim */
+#define FRAME_MAX_MS 100
+
 int wlb_timeout(int ms)
 {
+    if(W.kick) {
+        W.kick = false;
+        return 0;
+    }
+    if(W.frame_cb) {             /* acorda a tempo de nao travar sem resposta */
+        long left = W.frame_t + FRAME_MAX_MS - now_ms();
+        if(left < 1) left = 1;
+        if(left < ms) ms = (int)left;
+    }
+    if(W.present_pending && ms > 4) ms = 4;
     if(!W.rep_key) return ms;
     long left = W.rep_next - now_ms();
     if(left < 1) left = 1;
@@ -611,6 +708,13 @@ void wlb_after_poll(bool readable)
     if(W.lost) {
         LV_LOG_ERROR("conexao com o compositor perdida");
         return;
+    }
+
+    if(W.present_pending) present();
+    if(W.frame_cb && now_ms() - W.frame_t > FRAME_MAX_MS) {
+        wl_callback_destroy(W.frame_cb);
+        W.frame_cb = NULL;
+        refr_hold(false);
     }
 
     /* repeticao de tecla */
