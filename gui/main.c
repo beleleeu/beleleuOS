@@ -235,6 +235,13 @@ static long now_ms(void)
     return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
 }
 
+/* relogio do LVGL: sem ele o tick fica parado em 0 e os timers (redesenho da
+ * tela, animacoes, cursor) nao andam */
+static uint32_t lvgl_tick(void)
+{
+    return (uint32_t)now_ms();
+}
+
 /* ------------------------------------------------------- teclado do tty */
 /* A GUI le o teclado pelo evdev, mas o kernel continua entregando as mesmas
  * teclas ao console do tty1. Sem isto, o que se digita na GUI (inclusive a
@@ -300,6 +307,7 @@ int main(int argc, char ** argv)
     }
 
     lv_init();
+    lv_tick_set_cb(lvgl_tick);
     lv_log_register_print_cb(lvgl_log_cb);
     UI_EVENT_CONTEXT = lv_event_register_id();
 
