@@ -67,7 +67,6 @@ static struct {
     lv_point_t rub_start;
     bool rubbering;
     lv_image_dsc_t * wall_dsc;
-    lv_obj_t * logo_ring, * logo_dot;   /* cores refeitas ao trocar o tema */
 } SH;
 
 typedef struct {
@@ -2037,22 +2036,10 @@ void shell_build(void)
     lv_obj_set_style_pad_column(SH.bar, S(2), 0);
 
     ui_set_group(NULL);
-    /* logo do beleleuOS: anel com um ponto (desenhado, sem fonte) */
+    /* nome do sistema no canto (abre o menu do sistema) */
     SH.start = bar_btn(SH.bar, logo_menu_cb);
     lv_obj_set_style_pad_hor(SH.start, S(10), 0);
-    lv_obj_t * ring = ui_box(SH.start);
-    lv_obj_set_size(ring, S(15), S(15));
-    lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_border_width(ring, S(2) > 2 ? S(2) : 2, 0);
-    lv_obj_set_style_border_color(ring, C(T()->text), 0);
-    SH.logo_ring = ring;
-    lv_obj_t * dot = ui_box(ring);
-    SH.logo_dot = dot;
-    lv_obj_set_size(dot, S(5), S(5));
-    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(dot, C(ui_accent()), 0);
-    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-    lv_obj_center(dot);
+    ui_label(SH.start, "beleleuOS", U.f_semi, TX_NORMAL);
 
     SH.app_btn = bar_btn(SH.bar, app_menu_cb);
     SH.app_lbl = ui_label(SH.app_btn, "Área de trabalho", U.f_semi, TX_NORMAL);
@@ -2137,8 +2124,6 @@ void shell_rebuild(void)
     ui_fonts_pick();
     ui_styles_apply();
     shell_wall_changed();
-    if(SH.logo_ring) lv_obj_set_style_border_color(SH.logo_ring, C(T()->text), 0);
-    if(SH.logo_dot) lv_obj_set_style_bg_color(SH.logo_dot, C(ui_accent()), 0);
     lv_obj_set_height(SH.dock, dock_h());
     if(!U.p.dock_autohide) dock_set_hidden(false);
     else dock_set_hidden(true);
