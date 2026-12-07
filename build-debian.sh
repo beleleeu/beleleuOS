@@ -154,7 +154,7 @@ cp -a "$ROOT/debian/overlay/." "$CH/"
 chmod 0755 "$CH/usr/bin/bpkg" "$CH/usr/bin/beleleu-wl-session" "$CH/usr/bin/beleleu-desktop-loop" \
            "$CH/usr/lib/beleleu/beleleu-pkg" "$CH/usr/share/beleleu/labwc/autostart"
 chmod 0644 "$CH/etc/profile.d/beleleu-session.sh" "$CH/etc/fonts/local.conf" \
-           "$CH/usr/lib/firefox-esr/distribution/policies.json" \
+           "$CH/etc/firefox/policies/policies.json" \
            "$CH/etc/systemd/journald.conf.d/90-beleleu.conf"
 chmod -R a+rX "$CH/usr/share/themes/beleleu"
 chown root:root "$CH/etc/sudoers.d/beleleu-loja"
