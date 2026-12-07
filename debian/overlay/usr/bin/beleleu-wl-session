@@ -32,9 +32,19 @@ sed -e 's/@TOP@/30/' -e 's/@BOTTOM@/80/' /usr/share/beleleu/labwc/rc.xml > "$BEL
 # ajustes do proprio usuario, se existirem, vencem (ex.: outro layout de teclado)
 [ -f "$HOME/.config/labwc/environment" ] && cat "$HOME/.config/labwc/environment" >> "$BELELEU_LABWC_DIR/environment"
 
+LOG="$XDG_RUNTIME_DIR/labwc.log"
 t0=$(date +%s)
-labwc -C "$BELELEU_LABWC_DIR" >"$XDG_RUNTIME_DIR/labwc.log" 2>&1
+labwc -C "$BELELEU_LABWC_DIR" >"$LOG" 2>&1
 rc=$?
+# sem aceleracao 3D (VirtualBox/VMware sem 3D, placa sem driver): o OpenGL do
+# wlroots nao inicia. Tenta de novo com o renderizador por software (pixman).
+if [ $rc -ne 0 ] && [ -z "$WLR_RENDERER" ] && [ $(( $(date +%s) - t0 )) -lt 10 ]    && grep -q "renderer" "$LOG"; then
+    mv -f "$LOG" "$XDG_RUNTIME_DIR/labwc-gl.log"
+    export WLR_RENDERER=pixman
+    t0=$(date +%s)
+    labwc -C "$BELELEU_LABWC_DIR" >"$LOG" 2>&1
+    rc=$?
+fi
 if [ $rc -ne 0 ] && [ $(( $(date +%s) - t0 )) -lt 10 ]; then
     echo "O labwc fechou com erro ($rc) logo ao abrir. Log: $XDG_RUNTIME_DIR/labwc.log"
 fi
