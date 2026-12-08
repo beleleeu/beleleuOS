@@ -49,6 +49,12 @@
     <keybind key="W-b"><action name="Execute" command="beleleu-navegador" /></keybind>
     <!-- Print: captura a tela inteira; Shift+Print: escolher uma area (vai para ~/Imagens) -->
     <keybind key="Print"><action name="Execute" command="/usr/lib/beleleu/beleleu-print" /></keybind>
+    <!-- teclas de volume e brilho do teclado/notebook -->
+    <keybind key="XF86AudioRaiseVolume"><action name="Execute" command="wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+" /></keybind>
+    <keybind key="XF86AudioLowerVolume"><action name="Execute" command="wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-" /></keybind>
+    <keybind key="XF86AudioMute"><action name="Execute" command="wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" /></keybind>
+    <keybind key="XF86MonBrightnessUp"><action name="Execute" command="brightnessctl -q set 5%+" /></keybind>
+    <keybind key="XF86MonBrightnessDown"><action name="Execute" command="brightnessctl -q set 5%-" /></keybind>
     <keybind key="S-Print"><action name="Execute" command="/usr/lib/beleleu/beleleu-print area" /></keybind>
   </keyboard>
 

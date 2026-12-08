@@ -261,6 +261,7 @@ void ui_popover_close(void);
 lv_obj_t * ui_popover(int32_t x, int32_t y, int32_t w);   /* caixa de vidro no overlay */
 bool ui_popover_open(void);
 void ui_prompt(const char * title, const char * initial, const char * ok, ui_text_cb_t cb, void * user);
+void ui_prompt_password(const char * title, const char * ok, ui_text_cb_t cb, void * user);
 void ui_confirm(const char * title, const char * text, const char * ok, ui_void_cb_t cb, void * user);
 void ui_notify(const char * icon, const char * title, const char * text);
 void ui_popover_fit(void);                 /* mantem o popover dentro da tela */

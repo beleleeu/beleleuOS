@@ -501,7 +501,7 @@ static void net_click_cb(lv_event_t * e)
         snprintf(t, sizeof t, "MAC: %s", ifs[i].mac);
         ui_label(box, t, U.f_small, TX_DIM);
         if(ifs[i].wireless)
-            ui_label(box, U.wayland ? "Wi-Fi: no Terminal, rode nmtui para escolher a rede."
+            ui_label(box, U.wayland ? "Wi-Fi: escolha a rede na Central de Controle."
                                     : "Wi-Fi ainda não tem configuração pela interface.", U.f_small, TX_DIM);
         ui_menu_row(p, IC_SYNC, U.wayland ? "Reconectar" : "Renovar endereço (DHCP)", dhcp_cb, ifs[i].name);
     }
@@ -664,6 +664,14 @@ static void act_exit_text(void * u) { LV_UNUSED(u); beleleu_request_exit(); }
 static void act_reboot(void * u) { LV_UNUSED(u); char * a[] = { "reboot", NULL }; sync(); run_argv(a, false); }
 static void act_poweroff(void * u) { LV_UNUSED(u); char * a[] = { "poweroff", NULL }; sync(); run_argv(a, false); }
 static void act_logout(void * u) { LV_UNUSED(u); shell_exit_session(); }
+static void act_suspend(void * u) { LV_UNUSED(u); char * a[] = { "systemctl", "suspend", NULL }; sync(); run_argv(a, false); }
+/* o hardware sabe suspender na RAM? (VMs e alguns PCs nao) */
+static bool can_suspend(void)
+{
+    char st[64];
+    read_line("/sys/power/state", st, sizeof st, "");
+    return strstr(st, "mem") != NULL;
+}
 static void ask_reboot(void * u) { LV_UNUSED(u); ui_confirm("Reiniciar o computador?", "Arquivos não salvos nos apps abertos serão perdidos.", "Reiniciar", act_reboot, NULL); }
 static void ask_poweroff(void * u) { LV_UNUSED(u); ui_confirm("Desligar o computador?", "Arquivos não salvos nos apps abertos serão perdidos.", "Desligar", act_poweroff, NULL); }
 static void ask_logout(void * u) { LV_UNUSED(u); ui_confirm("Encerrar a sessão?", "Os apps abertos serão fechados.", "Encerrar sessão", act_logout, NULL); }
@@ -721,6 +729,7 @@ static void logo_menu_cb(lv_event_t * e)
     it[n++] = SEP_ITEM;
     it[n++] = (menu_item_t){ IC_TASKS, "Forçar encerramento...", act_open_id, (void *)"tarefas", false };
     it[n++] = SEP_ITEM;
+    if(can_suspend()) it[n++] = (menu_item_t){ IC_MOON, "Suspender", act_suspend, NULL, false };
     it[n++] = (menu_item_t){ IC_REDO, "Reiniciar...", ask_reboot, NULL, false };
     it[n++] = (menu_item_t){ IC_POWER, "Desligar...", ask_poweroff, NULL, false };
     it[n++] = SEP_ITEM;

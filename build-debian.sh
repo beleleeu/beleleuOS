@@ -100,6 +100,14 @@ PKGS=(
   linux-image-amd64 live-boot live-boot-initramfs-tools initramfs-tools
   systemd-sysv libpam-systemd dbus dbus-user-session polkitd udev kmod
   firmware-linux-free
+  # hardware real: Wi-Fi (Intel, Realtek, Atheros, Broadcom, MediaTek), som de
+  # notebook (Intel SOF), video (Intel/AMD), microcodigo da CPU
+  firmware-misc-nonfree firmware-intel-graphics firmware-intel-misc firmware-amd-graphics
+  firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-mediatek
+  firmware-intel-sound firmware-sof-signed intel-microcode amd64-microcode
+  wpasupplicant wireless-regdb iw rfkill
+  libgl1-mesa-dri libegl-mesa0 mesa-va-drivers intel-media-va-driver
+  alsa-ucm-conf brightnessctl bluez
   # sessao grafica
   labwc xwayland xdg-desktop-portal-wlr xdg-utils
   fonts-dejavu-core fonts-noto-core fonts-inter fontconfig dmz-cursor-theme
@@ -205,7 +213,7 @@ gtk-decoration-layout=close,minimize,maximize:
 EOF
 done
 printf '[Icon Theme]\nInherits=DMZ-Black\n' > "$CH/etc/skel/.icons/default/index.theme"
-GROUPS_OK=$(for g in sudo audio video input render netdev; do
+GROUPS_OK=$(for g in sudo audio video input render netdev bluetooth; do
     if in_ch getent group "$g" >/dev/null; then printf '%s,' "$g"; fi; done)
 in_ch useradd -m -s /bin/bash -G "${GROUPS_OK%,}" "$USER_NAME"
 # senha do sistema "live" (para sudo no terminal); troque com: passwd

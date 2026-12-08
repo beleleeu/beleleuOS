@@ -17,6 +17,7 @@
 #ifdef __linux__
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -465,6 +466,204 @@ static lv_obj_t * slider_row(lv_obj_t * c, const char * icon, int value, int min
     return sl;
 }
 
+/* ---------------------------------------------------------- redes wi-fi */
+
+#define MAXNET 10
+typedef struct { char ssid[64]; int signal; bool secure, active; } wnet_t;
+static wnet_t g_nets[MAXNET];
+static int g_nnet;
+static char g_pend[64];          /* rede esperando a senha */
+
+static struct {
+    int pid;
+    bool fresh;                  /* perfil novo: apagar se nao conectar */
+    char ssid[64];
+} WC;
+
+/* le a lista que o NetworkManager ja tem (rapido); "Procurar" busca de novo */
+static void nets_read(void)
+{
+    g_nnet = 0;
+#ifdef __linux__
+    static char out[8192];
+    char * const a[] = { "nmcli", "-t", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "device", "wifi", "list",
+                         "--rescan", "no", NULL };
+    if(capture(a, out, sizeof out) != 0) return;
+    char * line = out;
+    while(*line && g_nnet < MAXNET) {
+        char * nl = strchr(line, '\n');
+        if(nl) *nl = 0;
+        /* campos separados por ':'; dentro do SSID (o ultimo) ':' vem como "\:" */
+        char * f[4] = { line, NULL, NULL, NULL };
+        int k = 1;
+        for(char * c = line; *c && k < 4; c++) {
+            if(*c == '\\' && c[1]) { c++; continue; }
+            if(*c == ':') { *c = 0; f[k++] = c + 1; }
+        }
+        if(k == 4 && f[3][0]) {
+            wnet_t n;
+            memset(&n, 0, sizeof n);
+            size_t j = 0;
+            for(const char * c = f[3]; *c && j + 1 < sizeof n.ssid; c++) {
+                if(*c == '\\' && c[1]) c++;
+                n.ssid[j++] = *c;
+            }
+            n.ssid[j] = 0;
+            n.active = f[0][0] == '*';
+            n.signal = atoi(f[1]);
+            n.secure = f[2][0] && strcmp(f[2], "--") != 0;
+            bool dup = false;
+            for(int i = 0; i < g_nnet; i++) {
+                if(strcmp(g_nets[i].ssid, n.ssid)) continue;
+                dup = true;
+                if(n.active) g_nets[i].active = true;
+                if(n.signal > g_nets[i].signal) g_nets[i].signal = n.signal;
+            }
+            if(!dup) g_nets[g_nnet++] = n;
+        }
+        if(!nl) break;
+        line = nl + 1;
+    }
+#else
+    static const char * const demo[] = { "Casa", "Vizinho 5G", "Cafe" };
+    for(int i = 0; i < 3; i++) {
+        snprintf(g_nets[i].ssid, sizeof g_nets[i].ssid, "%s", demo[i]);
+        g_nets[i].signal = 80 - i * 20;
+        g_nets[i].secure = i != 2;
+        g_nets[i].active = i == 0;
+    }
+    g_nnet = 3;
+#endif
+}
+
+/* ja existe uma conexao salva com esse nome (senha guardada)? */
+static bool saved_profile(const char * ssid)
+{
+#ifdef __linux__
+    static char out[4096];
+    char * const a[] = { "nmcli", "-t", "-f", "NAME", "connection", "show", NULL };
+    if(capture(a, out, sizeof out) != 0) return false;
+    size_t n = strlen(ssid);
+    char * l = out;
+    while(*l) {
+        char * nl = strchr(l, '\n');
+        size_t len = nl ? (size_t)(nl - l) : strlen(l);
+        if(len == n && !strncmp(l, ssid, n)) return true;
+        if(!nl) break;
+        l = nl + 1;
+    }
+#else
+    LV_UNUSED(ssid);
+#endif
+    return false;
+}
+
+#ifdef __linux__
+static void wifi_poll(lv_timer_t * t)
+{
+    int st = 0;
+    pid_t r = waitpid(WC.pid, &st, WNOHANG);
+    if(r == 0 || (r < 0 && errno == EINTR)) return;
+    lv_timer_delete(t);
+    WC.pid = 0;
+    bool ok = r > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    if(ok) {
+        ui_notify(IC_WIFI, "Wi-Fi conectado", WC.ssid);
+        return;
+    }
+    if(WC.fresh) RUN("nmcli", "connection", "delete", "id", WC.ssid);
+    ui_notify(IC_WARN, "Não conectou ao Wi-Fi", WC.fresh ? "Confira a senha e tente de novo." : WC.ssid);
+}
+#endif
+
+/* conecta em segundo plano (pode levar ate ~40 s) e avisa o resultado */
+static void wifi_connect(const char * ssid, const char * pass, bool saved)
+{
+#ifdef __linux__
+    if(WC.pid > 0) {
+        ui_notify(IC_WIFI, "Ainda conectando...", WC.ssid);
+        return;
+    }
+    snprintf(WC.ssid, sizeof WC.ssid, "%s", ssid);
+    WC.fresh = !saved;
+    pid_t pid = fork();
+    if(pid < 0) return;
+    if(pid == 0) {
+        int dn = open("/dev/null", O_RDWR);
+        if(dn >= 0) { dup2(dn, 0); dup2(dn, 1); dup2(dn, 2); }
+        signal(SIGCHLD, SIG_DFL);
+        if(saved)
+            execlp("nmcli", "nmcli", "-w", "40", "connection", "up", "id", ssid, (char *)NULL);
+        else if(pass && pass[0])
+            execlp("nmcli", "nmcli", "-w", "40", "device", "wifi", "connect", ssid, "password", pass, (char *)NULL);
+        else
+            execlp("nmcli", "nmcli", "-w", "40", "device", "wifi", "connect", ssid, (char *)NULL);
+        _exit(127);
+    }
+    WC.pid = pid;
+    lv_timer_create(wifi_poll, 300, NULL);
+    ui_notify(IC_WIFI, "Conectando ao Wi-Fi", ssid);
+#else
+    LV_UNUSED(pass);
+    LV_UNUSED(saved);
+    ui_notify(IC_WIFI, "Wi-Fi conectado", ssid);
+#endif
+}
+
+static void pass_done(const char * text, void * u)
+{
+    LV_UNUSED(u);
+    if(!text[0]) return;
+    wifi_connect(g_pend, text, false);
+}
+
+static void net_cb(lv_event_t * e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if(i < 0 || i >= g_nnet) return;
+    wnet_t n = g_nets[i];
+    ui_popover_close();
+    if(n.active) return;
+    bool saved = saved_profile(n.ssid);
+    if(saved || !n.secure) {
+        wifi_connect(n.ssid, NULL, saved);
+        return;
+    }
+    snprintf(g_pend, sizeof g_pend, "%s", n.ssid);
+    char t[100];
+    snprintf(t, sizeof t, "Senha do Wi-Fi \"%s\"", n.ssid);
+    ui_prompt_password(t, "Conectar", pass_done, NULL);
+}
+
+static void rescan_reopen(lv_timer_t * t)
+{
+    LV_UNUSED(t);
+    if(!ui_popover_open() && !ui_dialog_open()) control_center_open();
+}
+
+static void rescan_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    ui_popover_close();
+    RUN("nmcli", "device", "wifi", "rescan");
+    lv_timer_t * t = lv_timer_create(rescan_reopen, 3000, NULL);
+    lv_timer_set_repeat_count(t, 1);
+}
+
+static void wifi_card(lv_obj_t * p)
+{
+    nets_read();
+    lv_obj_t * c = card(p, "Redes Wi-Fi");
+    for(int i = 0; i < g_nnet && i < 6; i++) {
+        char t[110];
+        snprintf(t, sizeof t, "%s%s  %d%%", g_nets[i].ssid, g_nets[i].active ? " (conectada)" : "",
+                 g_nets[i].signal);
+        ui_menu_row(c, g_nets[i].secure ? IC_LOCK : IC_WIFI, t, net_cb, (void *)(intptr_t)i);
+    }
+    if(!g_nnet) ui_label(c, "Nenhuma rede encontrada ainda.", U.f_small, TX_DIM);
+    ui_menu_row(c, IC_SYNC, "Procurar redes", rescan_cb, NULL);
+}
+
 static void cc_closed(void * u)
 {
     LV_UNUSED(u);
@@ -506,6 +705,7 @@ void control_center_open(void)
     uint32_t nt = lv_obj_get_child_count(grid);
     if(nt % 2) lv_obj_set_width(lv_obj_get_child(grid, nt - 1), lv_pct(100));
 
+    if(CC.wifi_hw && CC.wifi_on) wifi_card(p);
     if(CC.bl_dir[0]) {
         lv_obj_t * c = card(p, "Tela");
         slider_row(c, IC_SUN, CC.bl_pct, 5, bright_cb, NULL);

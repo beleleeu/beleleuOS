@@ -273,6 +273,13 @@ void ui_prompt(const char * title, const char * initial, const char * ok, ui_tex
     lv_obj_add_state(g_dlg.ta, LV_STATE_FOCUSED);
 }
 
+void ui_prompt_password(const char * title, const char * ok, ui_text_cb_t cb, void * user)
+{
+    ui_prompt(title, "", ok, cb, user);
+    lv_textarea_set_password_mode(g_dlg.ta, true);
+    lv_textarea_set_placeholder_text(g_dlg.ta, "Senha");
+}
+
 void ui_confirm(const char * title, const char * text, const char * ok, ui_void_cb_t cb, void * user)
 {
     lv_obj_t * p = dlg_frame(title);
