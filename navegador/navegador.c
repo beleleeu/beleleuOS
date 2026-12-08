@@ -34,6 +34,26 @@ typedef struct {
 } Win;
 
 static WebKitNetworkSession * g_net;
+static gboolean g_soft;          /* sem GPU de verdade: tudo desenhado na CPU */
+
+/* placa de video com driver 3D de verdade? (VM, vmwgfx sem 3D e afins: nao,
+ * e ai emular OpenGL na CPU fica bem mais lento que desenhar direto) */
+static gboolean real_gpu(void)
+{
+    const char * ok[] = { "i915", "xe", "amdgpu", "radeon", "nouveau", "nvidia", NULL };
+    for(int n = 128; n < 132; n++) {
+        char * link = g_strdup_printf("/sys/class/drm/renderD%d/device/driver", n);
+        char * target = g_file_read_link(link, NULL);
+        g_free(link);
+        if(!target) continue;
+        char * drv = g_path_get_basename(target);
+        g_free(target);
+        gboolean good = g_strv_contains(ok, drv);
+        g_free(drv);
+        if(good) return TRUE;
+    }
+    return FALSE;
+}
 
 static WebKitWebView * new_tab(Win * w, const char * uri, WebKitWebView * related, gboolean focus);
 
@@ -237,6 +257,7 @@ static WebKitWebView * new_tab(Win * w, const char * uri, WebKitWebView * relate
         webkit_settings_set_media_playback_requires_user_gesture(s, FALSE);
         webkit_settings_set_enable_webrtc(s, TRUE);
         webkit_settings_set_enable_media_stream(s, TRUE);
+        if(g_soft) webkit_settings_set_hardware_acceleration_policy(s, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
     }
     GdkRGBA bg = { 0.086, 0.09, 0.11, 1.0 };
     webkit_web_view_set_background_color(v, &bg);
@@ -565,7 +586,7 @@ static Win * new_window(GtkApplication * app)
     g_signal_connect(w->url, "activate", G_CALLBACK(on_url_activate), w);
     gtk_header_bar_set_title_widget(GTK_HEADER_BAR(hb), GTK_WIDGET(w->url));
 
-    GtkWidget * plus = gtk_button_new_from_icon_name("tab-new-symbolic");
+    GtkWidget * plus = gtk_button_new_from_icon_name("list-add-symbolic");
     gtk_widget_set_tooltip_text(plus, "Nova aba (Ctrl+T)");
     g_signal_connect(plus, "clicked", G_CALLBACK(on_newtab), w);
     gtk_header_bar_pack_end(GTK_HEADER_BAR(hb), plus);
@@ -673,9 +694,11 @@ int main(int argc, char ** argv)
 {
     /* sem GPU de verdade (VM, placa sem driver 3D): desenha na CPU direto,
      * que e mais leve que emular OpenGL por software */
-    if(!g_file_test("/dev/dri/renderD128", G_FILE_TEST_EXISTS)) {
+    g_soft = !real_gpu();
+    if(g_soft) {
         g_setenv("GSK_RENDERER", "cairo", FALSE);
         g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
+        g_setenv("LIBGL_ALWAYS_SOFTWARE", "1", FALSE);
     }
     GtkApplication * app = gtk_application_new(APP_ID, G_APPLICATION_HANDLES_OPEN);
     g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);

@@ -91,6 +91,7 @@ static shape_t g_shape[SH_COUNT];
 static lv_obj_t * g_img;
 static int g_cur = -1;
 static beleleu_cursor_hw_fn g_hw;
+static bool g_soft;              /* arrastando: cursor desenhado junto com a janela */
 
 static void make_shape(shape_t * s, const char * const * rows, int nrows, int hx, int hy, int scale)
 {
@@ -121,7 +122,7 @@ static void set_shape(int i)
 {
     if(i == g_cur) return;
     g_cur = i;
-    if(g_hw) g_hw((const uint32_t *)g_shape[i].dsc.data, (int)g_shape[i].dsc.header.w,
+    if(g_hw && !g_soft) g_hw((const uint32_t *)g_shape[i].dsc.data, (int)g_shape[i].dsc.header.w,
                       (int)g_shape[i].dsc.header.h, g_shape[i].hot_x, g_shape[i].hot_y);
     lv_image_set_src(g_img, &g_shape[i].dsc);
     /* o LVGL posiciona o cursor na ponta do mouse; o hotspot e compensado
@@ -165,9 +166,25 @@ void beleleu_cursor_use_hw(beleleu_cursor_hw_fn fn)
     if(cur >= 0) set_shape(cur);
 }
 
+void beleleu_cursor_soft(bool on)
+{
+    if(!g_hw || !g_img || on == g_soft) return;
+    g_soft = on;
+    if(on) {
+        g_hw(NULL, 0, 0, 0, 0);                  /* some o do compositor... */
+        lv_obj_remove_flag(g_img, LV_OBJ_FLAG_HIDDEN);   /* ...e o nosso anda no mesmo quadro da janela */
+    }
+    else {
+        lv_obj_add_flag(g_img, LV_OBJ_FLAG_HIDDEN);
+        int cur = g_cur;
+        g_cur = -1;
+        if(cur >= 0) set_shape(cur);
+    }
+}
+
 void beleleu_cursor_show(bool show)
 {
-    if(!g_img || g_hw) return;   /* com o cursor do compositor a imagem fica escondida */
+    if(!g_img || (g_hw && !g_soft)) return;   /* com o cursor do compositor a imagem fica escondida */
     if(show) lv_obj_remove_flag(g_img, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(g_img, LV_OBJ_FLAG_HIDDEN);
 }

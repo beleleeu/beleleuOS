@@ -86,6 +86,10 @@ static struct {
     long frame_t;
     bool kick;
     bool gate;                   /* quadro liberado pela tela, esperando a vez */
+    /* medicao (vai para o log a cada segundo com animacao) */
+    int64_t st_rel, st_prev, st_t0;
+    int st_n, st_render_max, st_copy_max, st_gap_max, st_wait_max;
+    int64_t st_render_sum;
     int64_t next_us;             /* inicio do proximo quadro (60 por segundo fixos) */
 
     /* cursor desenhado pelo compositor (no VirtualBox vira o do host) */
@@ -580,7 +584,39 @@ static void pace_check(void)
     if(W.frame_cb || !W.gate) return;
     if(now_us() + 1000 < W.next_us) return;
     W.gate = false;
+    W.st_rel = now_us();
     refr_hold(false);
+}
+
+static void stats_frame(int64_t t_start, int64_t t_copied, int64_t t_end)
+{
+    if(W.st_rel) {
+        int rd = (int)(t_start - W.st_rel);
+        W.st_render_sum += rd;
+        if(rd > W.st_render_max) W.st_render_max = rd;
+    }
+    int cp = (int)(t_copied - t_start);
+    if(cp > W.st_copy_max) W.st_copy_max = cp;
+    if(W.st_prev) {
+        int gap = (int)(t_end - W.st_prev);
+        if(gap > W.st_gap_max) W.st_gap_max = gap;
+    }
+    W.st_prev = t_end;
+    W.st_rel = 0;
+    if(!W.st_t0) W.st_t0 = t_end;
+    W.st_n++;
+    if(t_end - W.st_t0 >= 1000000) {
+        if(W.st_n >= 10)
+            fprintf(stderr, "[wl] %d quadros/s | desenho med %.1f max %.1f ms | copia max %.1f ms | "
+                    "espera tela max %.1f ms | maior intervalo %.1f ms
+", W.st_n,
+                    W.st_render_sum / 1000.0 / W.st_n, W.st_render_max / 1000.0, W.st_copy_max / 1000.0,
+                    W.st_wait_max / 1000.0, W.st_gap_max / 1000.0);
+        W.st_t0 = t_end;
+        W.st_n = 0;
+        W.st_render_sum = 0;
+        W.st_render_max = W.st_copy_max = W.st_gap_max = W.st_wait_max = 0;
+    }
 }
 
 static void frame_done(void * d, struct wl_callback * cb, uint32_t t)
@@ -589,6 +625,8 @@ static void frame_done(void * d, struct wl_callback * cb, uint32_t t)
     wl_callback_destroy(cb);
     if(cb == W.frame_cb) {
         W.frame_cb = NULL;
+        int wt = (int)((now_ms() - W.frame_t) * 1000);
+        if(wt > W.st_wait_max) W.st_wait_max = wt;
         W.gate = true;
         pace_check();
     }
@@ -605,11 +643,13 @@ static void present(void)
         return;
     }
     W.present_pending = false;
+    int64_t t_start = now_us();
     lv_area_t all = { 0, 0, W.w - 1, W.h - 1 };
     if(W.buf[b].full) copy_area(W.buf[b].data, &all);
     else for(int i = 0; i < W.buf[b].n; i++) copy_area(W.buf[b].data, &W.buf[b].a[i]);
     W.buf[b].n = 0;
     W.buf[b].full = false;
+    int64_t t_copied = now_us();
 
     wl_surface_attach(W.surf, W.buf[b].wb, 0, 0);
     if(W.cd_full) wl_surface_damage_buffer(W.surf, 0, 0, W.w, W.h);
@@ -628,6 +668,7 @@ static void present(void)
     wl_surface_commit(W.surf);
     W.buf[b].busy = true;
     wl_display_flush(W.dpy);
+    stats_frame(t_start, t_copied, now_us());
     refr_hold(true);             /* o proximo quadro so quando a tela pedir */
 }
 
@@ -675,6 +716,12 @@ static struct wl_buffer * cursor_buffer(const uint32_t * px, int w, int h)
 static void cursor_shape(const uint32_t * px, int w, int h, int hx, int hy)
 {
     if(W.lost || !W.cur_surf) return;
+    if(!px) {                    /* esconder: a interface desenha o cursor por um tempo */
+        W.cur_set = false;
+        if(W.ptr && W.ptr_in) wl_pointer_set_cursor(W.ptr, W.enter_serial, NULL, 0, 0);
+        wl_display_flush(W.dpy);
+        return;
+    }
     struct wl_buffer * wb = cursor_buffer(px, w, h);
     if(!wb) return;
     wl_surface_attach(W.cur_surf, wb, 0, 0);

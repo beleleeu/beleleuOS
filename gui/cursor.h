@@ -18,4 +18,8 @@ void beleleu_cursor_show(bool show);
 typedef void (*beleleu_cursor_hw_fn)(const uint32_t * argb, int w, int h, int hot_x, int hot_y);
 void beleleu_cursor_use_hw(beleleu_cursor_hw_fn fn);
 
+/* Enquanto arrasta uma janela da interface, o cursor e desenhado no mesmo
+ * quadro que ela (os dois andam juntos, sem a janela ficar para tras). */
+void beleleu_cursor_soft(bool on);
+
 #endif

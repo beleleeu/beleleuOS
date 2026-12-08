@@ -285,10 +285,29 @@ void wm_relayout(void)
 
 static ui_win_t * win_of(lv_event_t * e) { return lv_event_get_user_data(e); }
 
+void beleleu_cursor_soft(bool on);   /* cursor.c */
+
+/* onde o ponteiro pegou a janela: ela segue o ponteiro pela posicao absoluta
+ * (somar deslocamentos deixava a janela escorregar ao bater na borda) */
+static lv_point_t g_grab;
+
 static void title_press_cb(lv_event_t * e)
 {
     ui_win_t * w = win_of(e);
     wm_focus(w);
+    lv_indev_t * indev = lv_indev_active();
+    if(indev) {
+        lv_point_t p;
+        lv_indev_get_point(indev, &p);
+        g_grab.x = p.x - lv_obj_get_x(w->obj);
+        g_grab.y = p.y - lv_obj_get_y(w->obj);
+    }
+}
+
+static void drag_end_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    beleleu_cursor_soft(false);
 }
 
 static void title_click_cb(lv_event_t * e)
@@ -307,18 +326,22 @@ static void title_drag_cb(lv_event_t * e)
     lv_point_t v;
     lv_indev_get_vect(indev, &v);
     if(v.x == 0 && v.y == 0) return;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    beleleu_cursor_soft(true);
     if(w->maximized) {
         /* arrastar uma janela maximizada a restaura sob o ponteiro */
-        lv_point_t p;
-        lv_indev_get_point(indev, &p);
         int32_t ow = lv_area_get_width(&w->saved);
         wm_toggle_max(w);
         lv_obj_set_pos(w->obj, p.x - ow / 2, lv_obj_get_y(w->obj));
+        g_grab.x = ow / 2;
+        g_grab.y = p.y - lv_obj_get_y(w->obj);
         return;
     }
-    int32_t x = lv_obj_get_x(w->obj) + v.x;
-    int32_t y = lv_obj_get_y(w->obj) + v.y;
+    int32_t x = p.x - g_grab.x;
+    int32_t y = p.y - g_grab.y;
     clamp_pos(w, &x, &y);
+    if(x == lv_obj_get_x(w->obj) && y == lv_obj_get_y(w->obj)) return;
     lv_obj_set_pos(w->obj, x, y);
 }
 
@@ -334,6 +357,7 @@ static void resize_cb(lv_event_t * e)
     lv_point_t v;
     lv_indev_get_vect(indev, &v);
     if(v.x == 0 && v.y == 0) return;
+    beleleu_cursor_soft(true);
     int32_t nw = lv_obj_get_width(w->obj) + ((mode & RS_RIGHT) ? v.x : 0);
     int32_t nh = lv_obj_get_height(w->obj) + ((mode & RS_BOTTOM) ? v.y : 0);
     nw = LV_CLAMP(S(280), nw, U.w);
@@ -344,6 +368,7 @@ static void resize_cb(lv_event_t * e)
 static void resize_end_cb(lv_event_t * e)
 {
     ui_win_t * w = win_of(e);
+    beleleu_cursor_soft(false);
     lv_obj_update_layout(w->obj);
     if(w->on_resize) w->on_resize(w);
 }
@@ -418,6 +443,7 @@ static lv_obj_t * resize_handle(ui_win_t * w, int mode)
     else { lv_obj_set_size(h, S(18), S(18)); lv_obj_align(h, LV_ALIGN_BOTTOM_RIGHT, 0, 0); }
     lv_obj_add_event_cb(h, resize_cb, LV_EVENT_PRESSING, w);
     lv_obj_add_event_cb(h, resize_end_cb, LV_EVENT_RELEASED, w);
+    lv_obj_add_event_cb(h, drag_end_cb, LV_EVENT_PRESS_LOST, w);
     lv_obj_add_event_cb(h, title_press_cb, LV_EVENT_PRESSED, w);
     return h;
 }
@@ -463,6 +489,8 @@ ui_win_t * wm_open(int app, const char * title)
     lv_obj_add_event_cb(tb, title_press_cb, LV_EVENT_PRESSED, w);
     lv_obj_add_event_cb(tb, title_drag_cb, LV_EVENT_PRESSING, w);
     lv_obj_add_event_cb(tb, title_click_cb, LV_EVENT_CLICKED, w);
+    lv_obj_add_event_cb(tb, drag_end_cb, LV_EVENT_RELEASED, w);
+    lv_obj_add_event_cb(tb, drag_end_cb, LV_EVENT_PRESS_LOST, w);
     ui_set_group(NULL);
     lv_obj_t * grp = ui_box(tb);
     lv_obj_set_size(grp, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
