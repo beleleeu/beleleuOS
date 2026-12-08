@@ -3,6 +3,16 @@
 Ordem de prioridade. Cada item so conta como feito depois de testado na VM
 (beleleu-teste), nao so compilado.
 
+## Achado no teste de 07/12 (build 05a3c16) — fazer primeiro
+
+- **YouTube nao toca**: a pagina abre, mas o video fica parado no play e o
+  resto da pagina fica em esqueleto. Ver o log do WebKit/GStreamer no live
+  (codecs: falta `gstreamer1.0-plugins-bad`? MSE/VP9/AV1? sandbox?).
+- **Barra de endereco vazia** quando o navegador abre com uma URL.
+- **Apps do sistema demoram ~1,8 s para abrir** (um quadro de 1812 ms no log).
+- Arrasto medido: 60 quadros/s estaveis, ~1 ms por quadro, maior intervalo
+  ~21 ms (um pico de 40 ms). Do nosso lado esta leve; falta o usuario confirmar.
+
 ## Essencial
 
 1. **Instalador** — app da interface que instala no disco: escolher disco,
