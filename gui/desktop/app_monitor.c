@@ -283,7 +283,7 @@ void app_monitor(ui_win_t * w, const char * arg)
     lv_obj_t * r4 = ui_row(body, S(8));
     ui_btn_text(r4, IC_TASKS, "Abrir Tarefas", false, tasks_cb, NULL);
     lv_label_set_text(m->v_disk, "—");
-    lv_label_set_text(m->v_net, "medindo…");
+    lv_label_set_text(m->v_net, "medindo...");
 
     m->timer = lv_timer_create(tick, 1000, m);
     tick(m->timer);

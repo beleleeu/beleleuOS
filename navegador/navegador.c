@@ -360,7 +360,7 @@ static void sync_bar(Win * w)
     gtk_widget_set_sensitive(GTK_WIDGET(w->back), webkit_web_view_can_go_back(v));
     gtk_widget_set_sensitive(GTK_WIDGET(w->fwd), webkit_web_view_can_go_forward(v));
     gboolean loading = webkit_web_view_is_loading(v);
-    gtk_button_set_icon_name(w->reload, loading ? "process-stop-symbolic" : "view-refresh-symbolic");
+    gtk_button_set_icon_name(w->reload, loading ? "beleleu-parar-symbolic" : "view-refresh-symbolic");
     gtk_widget_set_tooltip_text(GTK_WIDGET(w->reload), loading ? "Parar (Esc)" : "Recarregar (Ctrl+R)");
     double p = webkit_web_view_get_estimated_load_progress(v);
     gtk_entry_set_progress_fraction(w->url, loading && p < 1.0 ? p : 0.0);
@@ -370,7 +370,7 @@ static void sync_bar(Win * w)
     if(!w->editing) url_set(w, home ? "" : u);
     gboolean fav = !home && is_fav(u);
     gtk_entry_set_icon_from_icon_name(w->url, GTK_ENTRY_ICON_SECONDARY,
-                                      home ? NULL : fav ? "starred-symbolic" : "non-starred-symbolic");
+                                      home ? NULL : fav ? "beleleu-estrela-cheia-symbolic" : "beleleu-estrela-symbolic");
     if(!home)
         gtk_entry_set_icon_tooltip_text(w->url, GTK_ENTRY_ICON_SECONDARY,
                                         fav ? "Tirar dos favoritos (Ctrl+D)" : "Adicionar aos favoritos (Ctrl+D)");
@@ -438,8 +438,9 @@ static gboolean on_load_failed(WebKitWebView * v, WebKitLoadEvent ev, char * uri
 {
     (void)ev; (void)w;
     if(g_error_matches(err, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED) ||
-       g_error_matches(err, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE))
-        return FALSE;
+       g_error_matches(err, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE) ||
+       g_error_matches(err, WEBKIT_PLUGIN_ERROR, WEBKIT_PLUGIN_ERROR_WILL_HANDLE_LOAD))
+        return FALSE; /* WILL_HANDLE_LOAD: video/audio/pdf aberto direto, o WebKit mesmo mostra */
     char * esc = g_markup_escape_text(uri, -1);
     char * msg = g_markup_escape_text(err->message, -1);
     char * html = g_strdup_printf(
@@ -454,6 +455,39 @@ static gboolean on_load_failed(WebKitWebView * v, WebKitLoadEvent ev, char * uri
     g_free(esc);
     g_free(msg);
     return TRUE;
+}
+
+/* arquivo que a pagina nao sabe mostrar (zip, exe, deb...) ou marcado como
+ * anexo: baixa. Sem isso o WebKit so ignora e a aba fica em branco */
+static gboolean on_policy(WebKitWebView * v, WebKitPolicyDecision * d, WebKitPolicyDecisionType t, Win * w)
+{
+    (void)v; (void)w;
+    if(t != WEBKIT_POLICY_DECISION_TYPE_RESPONSE) return FALSE;
+    WebKitResponsePolicyDecision * r = WEBKIT_RESPONSE_POLICY_DECISION(d);
+    WebKitURIResponse * resp = webkit_response_policy_decision_get_response(r);
+    SoupMessageHeaders * h = webkit_uri_response_get_http_headers(resp);
+    const char * cd = h ? soup_message_headers_get_one(h, "Content-Disposition") : NULL;
+    gboolean anexo = cd && g_ascii_strncasecmp(cd, "attachment", 10) == 0;
+    if(!anexo && webkit_response_policy_decision_is_mime_type_supported(r)) return FALSE;
+    if(!webkit_response_policy_decision_is_main_frame_main_resource(r) && !anexo) return FALSE;
+    webkit_policy_decision_download(d);
+    return TRUE;
+}
+
+/* o processo da pagina morreu (falta de memoria, crash): avisa em vez de
+ * deixar a pagina congelada */
+static void on_web_died(WebKitWebView * v, WebKitWebProcessTerminationReason why, Win * w)
+{
+    (void)w;
+    if(why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API) return;
+    const char * u = webkit_web_view_get_uri(v);
+    g_printerr("navegador: processo da pagina terminou (%s) em %s\n",
+        why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT ? "memoria" : "crash", u ? u : "?");
+    GError * e = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_FAILED,
+        why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT ? "A p\xc3\xa1gina usou mem\xc3\xb3ria demais e foi fechada."
+                                                        : "A p\xc3\xa1gina parou de funcionar.");
+    on_load_failed(v, WEBKIT_LOAD_FINISHED, (char *)(u ? u : "about:blank"), e, w);
+    g_error_free(e);
 }
 
 /* camera, microfone, localizacao...: a pagina pede e a pessoa decide */
@@ -511,7 +545,6 @@ static WebKitWebView * new_tab(Win * w, const char * uri, WebKitWebView * relate
         webkit_settings_set_media_playback_requires_user_gesture(s, FALSE);
         webkit_settings_set_enable_webrtc(s, TRUE);
         webkit_settings_set_enable_media_stream(s, TRUE);
-        if(g_soft) webkit_settings_set_hardware_acceleration_policy(s, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
     }
     filter_apply(v);
     GdkRGBA bg = { 0.086, 0.09, 0.11, 1.0 };
@@ -549,6 +582,8 @@ static WebKitWebView * new_tab(Win * w, const char * uri, WebKitWebView * relate
     g_signal_connect(v, "enter-fullscreen", G_CALLBACK(on_enter_fs), w);
     g_signal_connect(v, "leave-fullscreen", G_CALLBACK(on_leave_fs), w);
     g_signal_connect(v, "load-failed", G_CALLBACK(on_load_failed), w);
+    g_signal_connect(v, "web-process-terminated", G_CALLBACK(on_web_died), w);
+    g_signal_connect(v, "decide-policy", G_CALLBACK(on_policy), w);
     g_signal_connect(v, "permission-request", G_CALLBACK(on_permission), w);
     /* a lista de voltar/avancar muda junto com a uri; o resto vem no notify */
     g_signal_connect_swapped(webkit_web_view_get_back_forward_list(v), "changed", G_CALLBACK(sync_bar), w);
@@ -1177,12 +1212,12 @@ static void home_scheme(WebKitURISchemeRequest * req, gpointer u)
 /* ------------------------------------------------------------------ janela */
 
 static const char CSS[] =
-    "window.navegador headerbar{min-height:42px;padding:2px 6px}"
-    "window.navegador entry.url{min-height:30px;border-radius:9px}"
-    "window.navegador notebook>header{padding:0}"
-    "window.navegador notebook>header tab{min-height:26px;padding:2px 6px 2px 12px}"
-    "window.navegador button.tabclose{min-height:18px;min-width:18px;padding:0;margin:0}"
-    "window.navegador .note{padding:6px 14px;background:alpha(#000,.55);border-radius:10px;margin:10px;color:#fff}";
+    "window.navegador headerbar{min-height:42px;padding:2px 6px;}"
+    "window.navegador entry.url{min-height:30px;border-radius:9px;}"
+    "window.navegador notebook>header{padding:0;}"
+    "window.navegador notebook>header tab{min-height:26px;padding:2px 6px 2px 12px;}"
+    "window.navegador button.tabclose{min-height:18px;min-width:18px;padding:0;margin:0;}"
+    "window.navegador .note{padding:6px 14px;background:alpha(#000,.55);border-radius:10px;margin:10px;color:#fff;}";
 
 static void win_destroy(GtkWidget * wd, Win * w)
 {
@@ -1411,14 +1446,12 @@ static void on_open(GApplication * app, GFile ** files, int n, const char * hint
 
 int main(int argc, char ** argv)
 {
-    /* sem GPU de verdade (VM, placa sem driver 3D): desenha na CPU direto,
-     * que e mais leve que emular OpenGL por software */
+    /* sem GPU de verdade (VM, placa sem driver 3D): so a interface GTK
+     * desenha na CPU. O WebKit fica no modo normal: desligar a aceleracao
+     * dele (politica NEVER, sem dmabuf) trava o YouTube no 0:00 (testado
+     * na VM com o MiniBrowser) */
     g_soft = !real_gpu();
-    if(g_soft) {
-        g_setenv("GSK_RENDERER", "cairo", FALSE);
-        g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
-        g_setenv("LIBGL_ALWAYS_SOFTWARE", "1", FALSE);
-    }
+    if(g_soft) g_setenv("GSK_RENDERER", "cairo", FALSE);
     GtkApplication * app = gtk_application_new(APP_ID, G_APPLICATION_HANDLES_OPEN);
     g_app = app;
     g_signal_connect(app, "shutdown", G_CALLBACK(on_shutdown), NULL);

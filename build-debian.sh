@@ -179,7 +179,7 @@ for r in beleleu-loja beleleu-instalar; do
     chmod 0440 "$CH/etc/sudoers.d/$r"
     in_ch visudo -cf "/etc/sudoers.d/$r" || die "regra do sudo invalida: $r"
 done
-chmod -R a+rX "$CH/usr/share/icons/hicolor/scalable/apps"
+chmod -R a+rX "$CH/usr/share/icons/hicolor/scalable"
 # cache velho de icones esconderia o icone novo do navegador
 rm -f "$CH/usr/share/icons/hicolor/icon-theme.cache"
 

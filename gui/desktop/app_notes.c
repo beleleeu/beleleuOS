@@ -260,7 +260,7 @@ void app_notes(ui_win_t * w, const char * arg)
     lv_obj_set_style_radius(n->ta, 0, 0);
     lv_obj_set_style_border_width(n->ta, 0, 0);
     lv_obj_set_style_text_font(n->ta, U.f_mono, 0);
-    lv_textarea_set_placeholder_text(n->ta, "Escreva aqui…");
+    lv_textarea_set_placeholder_text(n->ta, "Escreva aqui...");
     lv_obj_add_event_cb(n->ta, changed_cb, LV_EVENT_VALUE_CHANGED, n);
     w->key_target = n->ta;
 

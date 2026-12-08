@@ -711,18 +711,18 @@ static void bar_menu_show(lv_obj_t * btn, const menu_item_t * items, int n)
 static void logo_menu_cb(lv_event_t * e)
 {
     char lo[64];
-    snprintf(lo, sizeof lo, "Encerrar sessão de %s…", U.user[0] ? U.user : "usuário");
+    snprintf(lo, sizeof lo, "Encerrar sessão de %s...", U.user[0] ? U.user : "usuário");
     menu_item_t it[14];
     int n = 0;
     it[n++] = (menu_item_t){ IC_INFO, "Sobre o beleleuOS", act_open_id, (void *)"sobre", false };
     it[n++] = SEP_ITEM;
-    it[n++] = (menu_item_t){ IC_SLIDERS, "Ajustes do Sistema…", act_open_id, (void *)"ajustes", false };
-    it[n++] = (menu_item_t){ IC_STORE, "Loja…", act_open_id, (void *)"loja", false };
+    it[n++] = (menu_item_t){ IC_SLIDERS, "Ajustes do Sistema...", act_open_id, (void *)"ajustes", false };
+    it[n++] = (menu_item_t){ IC_STORE, "Loja...", act_open_id, (void *)"loja", false };
     it[n++] = SEP_ITEM;
-    it[n++] = (menu_item_t){ IC_TASKS, "Forçar encerramento…", act_open_id, (void *)"tarefas", false };
+    it[n++] = (menu_item_t){ IC_TASKS, "Forçar encerramento...", act_open_id, (void *)"tarefas", false };
     it[n++] = SEP_ITEM;
-    it[n++] = (menu_item_t){ IC_REDO, "Reiniciar…", ask_reboot, NULL, false };
-    it[n++] = (menu_item_t){ IC_POWER, "Desligar…", ask_poweroff, NULL, false };
+    it[n++] = (menu_item_t){ IC_REDO, "Reiniciar...", ask_reboot, NULL, false };
+    it[n++] = (menu_item_t){ IC_POWER, "Desligar...", ask_poweroff, NULL, false };
     it[n++] = SEP_ITEM;
     if(!U.wayland) it[n++] = (menu_item_t){ IC_TERMINAL, "Sair para o modo texto", act_exit_text, NULL, false };
     it[n++] = (menu_item_t){ IC_SIGNOUT, lo, ask_logout, NULL, false };
@@ -878,7 +878,7 @@ static void act_spot(void * u) { LV_UNUSED(u); spotlight_toggle(); }
 static void help_menu_cb(lv_event_t * e)
 {
     static const menu_item_t it[] = {
-        { IC_SEARCH, "Buscar…", act_spot, NULL, false },
+        { IC_SEARCH, "Buscar...", act_spot, NULL, false },
         { IC_KEYBOARD, "Atalhos de teclado", act_shortcuts, NULL, false },
         { NULL, NULL, NULL, NULL, false },
         { IC_INFO, "Sobre o beleleuOS", act_open_id, (void *)"sobre", false },

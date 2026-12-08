@@ -584,7 +584,6 @@ static void pace_check(void)
     if(W.frame_cb || !W.gate) return;
     if(now_us() + 1000 < W.next_us) return;
     W.gate = false;
-    W.st_rel = now_us();
     refr_hold(false);
 }
 
@@ -783,6 +782,15 @@ bool wlb_connect(int32_t * w, int32_t * h)
     return true;
 }
 
+/* "desenho" nas estatisticas = so o tempo de renderizar de verdade. Antes
+ * contava a partir de liberar o quadro, entao tempo parado sem nada para
+ * redesenhar (janela cobrindo a area de trabalho) aparecia como 16 s */
+static void render_start_cb(lv_event_t * e)
+{
+    (void)e;
+    if(!W.st_rel) W.st_rel = now_us();
+}
+
 lv_display_t * wlb_display_create(void)
 {
     lv_display_t * d = lv_display_create(W.w, W.h);
@@ -790,6 +798,7 @@ lv_display_t * wlb_display_create(void)
     lv_display_set_color_format(d, LV_COLOR_FORMAT_XRGB8888);
     lv_display_set_buffers(d, W.fb, NULL, (uint32_t)(W.stride * W.h), LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(d, flush_cb);
+    lv_display_add_event_cb(d, render_start_cb, LV_EVENT_RENDER_START, NULL);
     W.disp = d;
     ui_xw_set_ops(&XW_OPS);
     beleleu_cursor_use_hw(cursor_shape);
