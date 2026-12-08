@@ -439,7 +439,7 @@ static gboolean on_load_failed(WebKitWebView * v, WebKitLoadEvent ev, char * uri
     (void)ev; (void)w;
     if(g_error_matches(err, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED) ||
        g_error_matches(err, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE) ||
-       g_error_matches(err, WEBKIT_PLUGIN_ERROR, WEBKIT_PLUGIN_ERROR_WILL_HANDLE_LOAD))
+       g_error_matches(err, WEBKIT_MEDIA_ERROR, WEBKIT_MEDIA_ERROR_WILL_HANDLE_LOAD))
         return FALSE; /* WILL_HANDLE_LOAD: video/audio/pdf aberto direto, o WebKit mesmo mostra */
     char * esc = g_markup_escape_text(uri, -1);
     char * msg = g_markup_escape_text(err->message, -1);
