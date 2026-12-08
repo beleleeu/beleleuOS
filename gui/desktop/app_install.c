@@ -34,7 +34,7 @@ typedef struct {
     unsigned long long size[MAXD];
     int nd, sel;
     lv_obj_t * disks, * t_name, * t_user, * t_pass, * t_pass2, * t_host, * sw_ask, * err;
-    lv_obj_t * form, * prog, * bar, * step_lbl, * detail, * done_box;
+    lv_obj_t * form, * foot, * prog_title, * prog, * bar, * step_lbl, * detail, * done_box;
     lv_timer_t * timer;
     bool busy, finished;
     int code, step, pct;
@@ -238,6 +238,7 @@ static void finish(inst_t * s)
     lv_obj_remove_flag(s->done_box, LV_OBJ_FLAG_HIDDEN);
     if(s->code == 0) {
         lv_bar_set_value(s->bar, 100, LV_ANIM_ON);
+        lv_label_set_text(s->prog_title, "Instalação concluída");
         lv_label_set_text(s->step_lbl, "beleleuOS instalado!");
         ui_text(s->done_box, "Reinicie o computador e tire o pendrive (ou o DVD/ISO da VM) para ligar "
                              "pelo disco. O que você fez no modo live não vai junto.", true);
@@ -245,6 +246,7 @@ static void finish(inst_t * s)
         ui_notify(IC_CHECK, "Instalação concluída", "Reinicie para usar o beleleuOS do disco.");
     }
     else {
+        lv_label_set_text(s->prog_title, "Instalação interrompida");
         lv_label_set_text(s->step_lbl, "A instalação não terminou");
         lv_obj_set_style_text_color(s->step_lbl, C(T()->danger), 0);
         ui_text(s->done_box, s->last_err[0] ? s->last_err : "O instalador parou sem dizer o motivo.", false);
@@ -344,6 +346,7 @@ static void go(void * u)
     lv_textarea_set_text(s->t_pass2, "");
 
     lv_obj_add_flag(s->form, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s->foot, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(s->prog, LV_OBJ_FLAG_HIDDEN);
     s->busy = true;
     s->finished = false;
@@ -503,11 +506,14 @@ void app_install(ui_win_t * w, const char * arg)
     ui_label(lc, "Desligado: entra direto, sem tela de senha.", U.f_small, TX_DIM);
     s->sw_ask = ui_switch(row, true, NULL, NULL);
 
-    s->err = ui_label(s->form, "", U.f_small, TX_DANGER);
+    /* rodape fixo (fora da area que rola): o botao fica sempre visivel */
+    s->foot = ui_col(body, S(6));
+    lv_obj_set_width(s->foot, lv_pct(100));
+    s->err = ui_label(s->foot, "", U.f_small, TX_DANGER);
     lv_label_set_long_mode(s->err, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(s->err, lv_pct(100));
     lv_obj_add_flag(s->err, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_t * br = ui_row(s->form, S(8));
+    lv_obj_t * br = ui_row(s->foot, S(8));
     lv_obj_set_width(br, lv_pct(100));
     ui_spacer(br);
     ui_btn_text(br, IC_DOWNLOAD, "Instalar", true, install_cb, s);
@@ -517,7 +523,7 @@ void app_install(ui_win_t * w, const char * arg)
     lv_obj_set_width(s->prog, lv_pct(100));
     lv_obj_set_flex_grow(s->prog, 1);
     lv_obj_add_flag(s->prog, LV_OBJ_FLAG_HIDDEN);
-    ui_label(s->prog, "Instalando o beleleuOS", U.f_title, TX_NORMAL);
+    s->prog_title = ui_label(s->prog, "Instalando o beleleuOS", U.f_title, TX_NORMAL);
     ui_text(s->prog, "Não desligue o computador. Leva de 5 a 20 minutos, conforme o disco.", true);
     s->bar = lv_bar_create(s->prog);
     lv_obj_set_size(s->bar, lv_pct(100), S(10));
