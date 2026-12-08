@@ -8,6 +8,7 @@
 #   beleleu-pkg install ID     instala (apt, .deb oficial ou repositorio oficial)
 #   beleleu-pkg remove ID      remove
 #   beleleu-pkg refresh        apt-get update
+#   beleleu-pkg upgrade        atualiza o sistema todo (apt full-upgrade)
 #   beleleu-pkg main ID        imprime o pacote que indica "instalado" (sem root)
 #
 # IDs: firefox chromium discord spotify vlc gimp office
@@ -102,6 +103,22 @@ case "$op" in
         echo "Atualizando as listas do Debian..."
         apt_q update
         ;;
+    upgrade)
+        need_root
+        warn_live
+        echo "Baixando a lista de atualizações..."
+        apt_q update >/dev/null 2>&1 || die "sem internet (não deu para baixar a lista)"
+        n=$(apt-get -s -o Debug::NoLocking=1 full-upgrade 2>/dev/null | grep -c '^Inst ')
+        if [ "$n" = 0 ]; then
+            echo "O sistema já está atualizado."
+            exit 0
+        fi
+        echo "Instalando $n atualizações..."
+        apt_q full-upgrade || die "apt não conseguiu atualizar o sistema"
+        apt_q autoremove >/dev/null 2>&1 || true
+        apt-get clean >/dev/null 2>&1 || true
+        echo "Pronto: $n atualizações instaladas."
+        ;;
     install)
         need_root
         p=$(pkgs_of "$id") || die "app desconhecido: $id"
@@ -128,7 +145,7 @@ case "$op" in
         echo "Pronto."
         ;;
     *)
-        echo "uso: beleleu-pkg install|remove ID | refresh | main ID"
+        echo "uso: beleleu-pkg install|remove ID | refresh | upgrade | main ID"
         exit 2
         ;;
 esac

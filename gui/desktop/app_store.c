@@ -44,7 +44,7 @@ typedef struct {
     pkg_t * p;
     int n;
     int cat;
-    lv_obj_t * search, * list, * status, * btn_update, * pills[N_CAT];
+    lv_obj_t * search, * list, * status, * btn_update, * btn_sys, * pills[N_CAT];
     lv_timer_t * timer;
     /* operacao em andamento */
     int busy;                /* 0 = livre */
@@ -198,6 +198,10 @@ static void op_done(store_t * s, int code)
         snprintf(t, sizeof t, ok ? "Lista atualizada" : "Não deu para atualizar");
         snprintf(m, sizeof m, "%s", ok ? "" : s->last);
     }
+    else if(!strcmp(s->op, "upgrade")) {
+        snprintf(t, sizeof t, ok ? "Sistema atualizado" : "Não deu para atualizar o sistema");
+        snprintf(m, sizeof m, "%s", s->last);
+    }
     else if(!strcmp(s->op, "install")) {
         snprintf(t, sizeof t, ok ? "%s instalado" : "%s não foi instalado", nm);
         bool gui_app = false;
@@ -307,6 +311,7 @@ static void start_op(store_t * s, const char * op, const char * pkg)
     s->last[0] = 0;
     char b[120];
     if(!strcmp(op, "update")) snprintf(b, sizeof b, "Baixando a lista de programas...");
+    else if(!strcmp(op, "upgrade")) snprintf(b, sizeof b, "Procurando atualizações do sistema...");
     else if(!strcmp(op, "install")) snprintf(b, sizeof b, "Baixando %s...", pkg_title(s, pkg));
     else snprintf(b, sizeof b, "Removendo %s...", pkg_title(s, pkg));
     s->busy = 1;
@@ -333,6 +338,16 @@ static store_t * g_store;   /* uma Loja por vez (multi = false) */
 static void update_cb(lv_event_t * e)
 {
     start_op(lv_event_get_user_data(e), "update", NULL);
+}
+
+static void sys_go(void * u) { start_op(u, "upgrade", NULL); }
+
+static void upgrade_cb(lv_event_t * e)
+{
+    ui_confirm("Atualizar o sistema",
+               "Baixa e instala as atualizações do Debian e do beleleuOS (correções de segurança "
+               "e de programas). Pode demorar alguns minutos; dá para continuar usando o computador.",
+               "Atualizar", sys_go, lv_event_get_user_data(e));
 }
 
 static void install_cb(lv_event_t * e)
@@ -528,8 +543,12 @@ static void rebuild(store_t * s)
         lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
         if(!s->n && !s->busy) ui_btn_text(e, IC_SYNC, "Atualizar", true, update_cb, s);
     }
-    if(s->busy) { lv_obj_add_state(s->btn_update, LV_STATE_DISABLED); lv_obj_set_style_opa(s->btn_update, LV_OPA_50, 0); }
-    else { lv_obj_remove_state(s->btn_update, LV_STATE_DISABLED); lv_obj_set_style_opa(s->btn_update, LV_OPA_COVER, 0); }
+    lv_obj_t * bs[2] = { s->btn_update, s->btn_sys };
+    for(int k = 0; k < 2; k++) {
+        if(!bs[k]) continue;
+        if(s->busy) { lv_obj_add_state(bs[k], LV_STATE_DISABLED); lv_obj_set_style_opa(bs[k], LV_OPA_50, 0); }
+        else { lv_obj_remove_state(bs[k], LV_STATE_DISABLED); lv_obj_set_style_opa(bs[k], LV_OPA_COVER, 0); }
+    }
 }
 
 /* ------------------------------------------------------------- janela */
@@ -588,6 +607,7 @@ void app_store(ui_win_t * w, const char * arg)
     lv_textarea_set_placeholder_text(s->search, "Buscar programa");
     lv_obj_add_event_cb(s->search, search_cb, LV_EVENT_VALUE_CHANGED, s);
     s->btn_update = ui_btn_text(top, IC_SYNC, "Atualizar", false, update_cb, s);
+    s->btn_sys = ui_btn_text(top, IC_DOWNLOAD, "Atualizar sistema", false, upgrade_cb, s);
 
     lv_obj_t * cats = ui_row(body, S(6));
     lv_obj_set_width(cats, lv_pct(100));

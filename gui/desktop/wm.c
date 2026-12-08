@@ -8,6 +8,9 @@
  * As janelas sao solidas: o LVGL nao desenha o que fica coberto por elas.
  */
 #include "ui.h"
+
+#include <stdio.h>
+#include <time.h>
 #include "src/misc/lv_area_private.h"   /* lv_area_is_point_on */
 #include <stdlib.h>
 #include <string.h>
@@ -604,9 +607,22 @@ void ui_open_app(const char * id, const char * arg)
     }
     if(arg && !strcmp(arg, "nova")) arg = NULL;
     ui_popover_close();
+#ifdef __linux__
+    struct timespec t0, t1, t2;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+#endif
     ui_win_t * w = wm_open(app, NULL);
     if(!w) return;
+#ifdef __linux__
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+#endif
     ui_apps[app].build(w, arg);
+#ifdef __linux__
+    clock_gettime(CLOCK_MONOTONIC, &t2);
+    double ms_win = (double)(t1.tv_sec - t0.tv_sec) * 1e3 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6;
+    double ms_app = (double)(t2.tv_sec - t1.tv_sec) * 1e3 + (double)(t2.tv_nsec - t1.tv_nsec) / 1e6;
+    fprintf(stderr, "[abrir] %s: janela %.1f ms, app %.1f ms\n", ui_apps[app].id, ms_win, ms_app);
+#endif
     ui_set_group(NULL);
     set_active_look(g_active, false);
     g_active = NULL;

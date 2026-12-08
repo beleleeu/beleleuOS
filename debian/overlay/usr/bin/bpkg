@@ -6,6 +6,7 @@
 #   bpkg list               lista os apps
 #   bpkg install ID         instala (pede ao beleleu-pkg, via sudo sem senha)
 #   bpkg remove ID          remove
+#   bpkg upgrade            atualiza o sistema (apt full-upgrade)
 #
 # Os apps vem de /usr/share/beleleu/loja.tsv; "instalado" e o que o dpkg diz,
 # marcado em /opt/apps/ID/.version (que a Loja le).
@@ -50,6 +51,13 @@ case "${1:-}" in
         [ -s "$INDEX" ] || "$0" update --local
         grep -v '^#' "$INDEX" | cut -f1,7
         ;;
+    upgrade)
+        sudo -n -l "$HELPER" >/dev/null 2>&1             || die "sem permissão para atualizar (falta a regra /etc/sudoers.d/beleleu-loja)"
+        sudo -n "$HELPER" upgrade
+        rc=$?
+        [ -s "$INDEX" ] && sync_marks
+        exit $rc
+        ;;
     install|remove)
         [ -n "${2:-}" ] || die "uso: bpkg $1 APP"
         [ -s "$INDEX" ] || "$0" update --local
@@ -62,7 +70,7 @@ case "${1:-}" in
         exit $rc
         ;;
     *)
-        echo "uso: bpkg update [--local] | list | install APP | remove APP"
+        echo "uso: bpkg update [--local] | list | install APP | remove APP | upgrade"
         exit 2
         ;;
 esac

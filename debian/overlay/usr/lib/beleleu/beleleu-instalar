@@ -1,0 +1,256 @@
+#!/bin/bash
+# beleleu-instalar - instala o beleleuOS do sistema "live" num disco
+#
+# Chamado pelo app "Instalar beleleuOS" via sudo sem senha
+# (/etc/sudoers.d/beleleu-instalar, que so existe no live). Por isso confere
+# tudo o que recebe: o disco tem de ser um disco inteiro de verdade e nao o
+# pendrive/DVD de onde o live subiu; nome de usuario e de computador so com
+# caracteres seguros. A senha chega pela entrada padrao (uma linha), nunca
+# na linha de comando.
+#
+#   beleleu-instalar discos
+#       uma linha por disco possivel: /dev/X<TAB>bytes<TAB>modelo
+#   beleleu-instalar instalar DISCO USUARIO "NOME COMPLETO" COMPUTADOR AUTO
+#       AUTO=1 entra sem pedir senha; 0 pede a senha ao ligar
+#
+# Saida para a interface: "@@passo N texto" (N de 1 a 8), "@@pct N" durante
+# a copia e "@@erro texto" quando falha. Codigo 0 = instalado.
+#
+# Disco: GPT com particao BIOS (1 MiB), EFI (300 MiB, FAT32) e o sistema
+# (ext4, o resto); o GRUB vai nos dois modos, entao liga em PC antigo (BIOS)
+# e novo (UEFI).
+
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LANG=C.UTF-8
+export DEBIAN_FRONTEND=noninteractive
+
+ALVO=/mnt/beleleu-alvo
+MIN_BYTES=$((8 * 1000 * 1000 * 1000))
+
+erro() { echo "@@erro $*"; echo "Erro: $*" >&2; desmonta; exit 1; }
+passo() { echo "@@passo $1 $2"; }
+
+desmonta() {
+    for m in dev/pts dev proc sys/firmware/efi/efivars sys run boot/efi; do
+        mountpoint -q "$ALVO/$m" 2>/dev/null && umount -l "$ALVO/$m" 2>/dev/null
+    done
+    mountpoint -q "$ALVO" 2>/dev/null && umount -l "$ALVO" 2>/dev/null
+    true
+}
+
+[ "$(id -u)" = 0 ] || { echo "@@erro precisa rodar como root"; exit 1; }
+[ -d /run/live/medium ] || { echo "@@erro o instalador so roda no beleleuOS live"; exit 1; }
+
+# disco de onde o live subiu (nao pode ser apagado)
+disco_live() {
+    local src
+    src=$(findmnt -no SOURCE /run/live/medium 2>/dev/null) || return 0
+    [ -b "$src" ] || return 0
+    local pk
+    pk=$(lsblk -no PKNAME "$src" 2>/dev/null | head -n1)
+    if [ -n "$pk" ]; then echo "/dev/$pk"; else echo "$src"; fi
+}
+
+lista_discos() {
+    local live
+    live=$(disco_live)
+    lsblk -dnbpo NAME,SIZE,TYPE,RO -e 7,11 2>/dev/null | while read -r nome tam tipo ro; do
+        [ "$tipo" = disk ] || continue
+        [ "$ro" = 0 ] || continue
+        [ "$nome" = "$live" ] && continue
+        case "$nome" in /dev/zram*|/dev/loop*|/dev/sr*|/dev/ram*) continue ;; esac
+        modelo=$(lsblk -dno MODEL "$nome" 2>/dev/null | sed 's/[[:space:]]*$//; s/\t/ /g')
+        [ -n "$modelo" ] || modelo="Disco"
+        printf '%s\t%s\t%s\n' "$nome" "$tam" "$modelo"
+    done
+}
+
+op=${1:-}
+case "$op" in
+    discos)
+        lista_discos
+        exit 0
+        ;;
+    instalar) ;;
+    *)
+        echo "uso: beleleu-instalar discos | instalar DISCO USUARIO NOME COMPUTADOR AUTO"
+        exit 2
+        ;;
+esac
+
+[ $# -eq 6 ] || erro "argumentos errados"
+DISCO=$2 USUARIO=$3 NOME=$4 HOST=$5 AUTO=$6
+
+# ----------------------------------------------------------------- conferir
+lista_discos | cut -f1 | grep -qxF -- "$DISCO" || erro "disco invalido: $DISCO"
+TAM=$(lsblk -dnbo SIZE "$DISCO")
+[ "${TAM:-0}" -ge "$MIN_BYTES" ] || erro "o disco precisa de pelo menos 8 GB"
+[[ "$USUARIO" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || erro "nome de usuario invalido"
+case "$USUARIO" in
+    root|daemon|bin|sys|sync|games|man|lp|mail|news|uucp|proxy|www-data|backup|list|irc|nobody|systemd-*|messagebus|polkitd|sudo|admin)
+        erro "esse nome de usuario e reservado" ;;
+esac
+[[ "$HOST" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || erro "nome do computador invalido"
+[ "$AUTO" = 0 ] || [ "$AUTO" = 1 ] || erro "opcao de entrada invalida"
+case "$NOME" in *:*|*,*) erro "o nome nao pode ter : nem ," ;; esac
+[ ${#NOME} -le 60 ] || erro "nome muito longo"
+[[ "$NOME" =~ ^[^[:cntrl:]]*$ ]] || erro "nome com caracteres invalidos"
+IFS= read -r SENHA || true
+[ -n "${SENHA:-}" ] || erro "a senha esta vazia"
+case "$SENHA" in *$'\n'*|*$'\r'*) erro "senha invalida" ;; esac
+
+# sistema a copiar: o squashfs que o live-boot ja montou
+ORIGEM=/run/live/rootfs/filesystem.squashfs
+if [ ! -d "$ORIGEM/usr" ]; then
+    ORIGEM=/run/beleleu-squash
+    mkdir -p "$ORIGEM"
+    mountpoint -q "$ORIGEM" || mount -o ro,loop /run/live/medium/live/filesystem.squashfs "$ORIGEM" \
+        || erro "nao achei o sistema para copiar"
+fi
+KERNEL=/run/live/medium/live/vmlinuz
+[ -f "$KERNEL" ] || erro "nao achei o kernel do live"
+
+case "$DISCO" in *[0-9]) PP="${DISCO}p" ;; *) PP="$DISCO" ;; esac
+P_EFI="${PP}2" P_RAIZ="${PP}3"
+
+# ----------------------------------------------------------------- 1 disco
+passo 1 "Preparando o disco"
+desmonta
+for p in $(lsblk -lnpo NAME "$DISCO" | tail -n +2); do
+    swapoff "$p" 2>/dev/null
+    umount -l "$p" 2>/dev/null
+done
+wipefs -aq "$DISCO" || erro "nao deu para limpar o disco (esta em uso?)"
+sfdisk -q --wipe always "$DISCO" >/dev/null <<'EOF' || erro "nao deu para particionar o disco"
+label: gpt
+size=1MiB, type=21686148-6449-6E6F-744E-656564454649, name="bios"
+size=300MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="EFI"
+type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="beleleuOS"
+EOF
+udevadm settle 2>/dev/null
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -b "$P_RAIZ" ] && break; sleep 0.5; done
+[ -b "$P_RAIZ" ] || erro "a particao nova nao apareceu"
+
+passo 2 "Formatando"
+mkfs.vfat -F 32 -n EFI "$P_EFI" >/dev/null || erro "falhou ao formatar a particao EFI"
+mkfs.ext4 -q -F -L beleleuOS "$P_RAIZ" || erro "falhou ao formatar o disco"
+mkdir -p "$ALVO"
+mount "$P_RAIZ" "$ALVO" || erro "nao deu para montar o disco novo"
+mkdir -p "$ALVO/boot/efi"
+mount "$P_EFI" "$ALVO/boot/efi" || erro "nao deu para montar a particao EFI"
+
+# ----------------------------------------------------------------- 3 copia
+passo 3 "Copiando o sistema"
+TOTAL=$(du -sxk "$ORIGEM" 2>/dev/null | cut -f1)
+[ "${TOTAL:-0}" -gt 0 ] || TOTAL=1
+BASE=$(df -k --output=used "$ALVO" | tail -n1)
+cp -a "$ORIGEM/." "$ALVO/" &
+CP=$!
+while kill -0 "$CP" 2>/dev/null; do
+    sleep 2
+    USADO=$(df -k --output=used "$ALVO" | tail -n1)
+    pct=$(( (USADO - BASE) * 100 / TOTAL ))
+    [ $pct -gt 99 ] && pct=99
+    [ $pct -lt 0 ] && pct=0
+    echo "@@pct $pct"
+done
+wait "$CP" || erro "a copia falhou (disco cheio ou com defeito?)"
+echo "@@pct 100"
+
+# ----------------------------------------------------------------- 4 ajustes
+passo 4 "Configurando"
+KVER=$(ls "$ALVO/lib/modules" | sort -V | tail -n1)
+[ -n "$KVER" ] || erro "kernel nao encontrado no sistema copiado"
+cp "$KERNEL" "$ALVO/boot/vmlinuz-$KVER"
+
+U_RAIZ=$(blkid -s UUID -o value "$P_RAIZ")
+U_EFI=$(blkid -s UUID -o value "$P_EFI")
+cat > "$ALVO/etc/fstab" <<EOF
+# beleleuOS
+UUID=$U_RAIZ  /          ext4  errors=remount-ro  0  1
+UUID=$U_EFI   /boot/efi  vfat  umask=0077         0  1
+EOF
+echo "$HOST" > "$ALVO/etc/hostname"
+printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n::1\t\tlocalhost ip6-localhost ip6-loopback\n' "$HOST" > "$ALVO/etc/hosts"
+: > "$ALVO/etc/machine-id"
+
+mount --bind /dev "$ALVO/dev"
+mount --bind /dev/pts "$ALVO/dev/pts"
+mount -t proc proc "$ALVO/proc"
+mount -t sysfs sys "$ALVO/sys"
+[ -d /sys/firmware/efi/efivars ] && mount --bind /sys/firmware/efi/efivars "$ALVO/sys/firmware/efi/efivars" 2>/dev/null
+mount -t tmpfs tmpfs "$ALVO/run"
+noalvo() { chroot "$ALVO" /usr/bin/env -i HOME=/root LANG=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+           DEBIAN_FRONTEND=noninteractive "$@"; }
+
+# usuario: o "beleleu" do live vira o seu (mesma pasta pessoal ja pronta)
+passo 5 "Criando o seu usuario"
+if [ "$USUARIO" != beleleu ]; then
+    noalvo getent passwd "$USUARIO" >/dev/null && erro "esse usuario ja existe no sistema"
+    noalvo usermod -l "$USUARIO" -d "/home/$USUARIO" -m beleleu || erro "nao deu para criar o usuario"
+    noalvo groupmod -n "$USUARIO" beleleu || erro "nao deu para renomear o grupo do usuario"
+fi
+noalvo usermod -c "$NOME" "$USUARIO" || true
+printf '%s:%s\n' "$USUARIO" "$SENHA" | noalvo chpasswd || erro "nao deu para gravar a senha"
+noalvo passwd -lq root >/dev/null 2>&1 || true
+SENHA=
+
+mkdir -p "$ALVO/etc/systemd/system/getty@tty1.service.d"
+cat > "$ALVO/etc/systemd/system/getty@tty1.service.d/autologin.conf" <<EOF
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin $USUARIO --noclear %I \$TERM
+EOF
+mkdir -p "$ALVO/etc/beleleu"
+touch "$ALVO/etc/beleleu/instalado"
+if [ "$AUTO" = 0 ]; then touch "$ALVO/etc/beleleu/pedir-senha"; else rm -f "$ALVO/etc/beleleu/pedir-senha"; fi
+# o instalador (e a regra sem senha dele) nao fica no sistema instalado
+rm -f "$ALVO/usr/lib/beleleu/beleleu-instalar" "$ALVO/etc/sudoers.d/beleleu-instalar" \
+      "$ALVO/usr/share/applications/beleleu-instalar.desktop"
+
+# ----------------------------------------------------------------- 6 boot
+passo 6 "Preparando a inicializacao"
+noalvo dpkg --purge live-boot live-boot-initramfs-tools >/dev/null 2>&1 || true
+rm -f "$ALVO/boot/initrd.img-$KVER"
+noalvo update-initramfs -c -k "$KVER" >/dev/null 2>&1 || erro "falhou ao gerar o initramfs"
+
+cat > "$ALVO/etc/default/grub" <<'EOF'
+# beleleuOS
+GRUB_DEFAULT=0
+GRUB_TIMEOUT=2
+GRUB_TIMEOUT_STYLE=menu
+GRUB_DISTRIBUTOR="beleleuOS"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto"
+GRUB_CMDLINE_LINUX=""
+GRUB_DISABLE_OS_PROBER=true
+GRUB_DISABLE_RECOVERY=false
+EOF
+cat > "$ALVO/etc/grub.d/05_beleleu" <<'EOF'
+#!/bin/sh
+# cores do menu do beleleuOS
+cat <<'CFG'
+set color_normal=light-gray/black
+set color_highlight=white/blue
+set menu_color_normal=light-gray/black
+set menu_color_highlight=white/blue
+CFG
+EOF
+chmod 0755 "$ALVO/etc/grub.d/05_beleleu"
+# kernel novo (atualizacao) refaz o menu do GRUB sozinho
+for d in postinst.d postrm.d; do
+    mkdir -p "$ALVO/etc/kernel/$d"
+    printf '#!/bin/sh\ncommand -v update-grub >/dev/null && exec update-grub\nexit 0\n' > "$ALVO/etc/kernel/$d/zz-beleleu-grub"
+    chmod 0755 "$ALVO/etc/kernel/$d/zz-beleleu-grub"
+done
+
+noalvo grub-install --target=i386-pc "$DISCO" >/dev/null 2>&1 || erro "falhou ao instalar o GRUB (BIOS)"
+noalvo grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot \
+    --removable --no-nvram >/dev/null 2>&1 || erro "falhou ao instalar o GRUB (UEFI)"
+noalvo grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || erro "falhou ao gerar o menu do GRUB"
+
+passo 7 "Terminando"
+sync
+desmonta
+passo 8 "Pronto"
+exit 0

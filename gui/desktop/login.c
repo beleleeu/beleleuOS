@@ -14,7 +14,10 @@
 #include <time.h>
 #ifdef __linux__
 #include <crypt.h>
+#include <errno.h>
 #include <pwd.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -74,12 +77,41 @@ static int find_user(const char * name)
     return -1;
 }
 
+#ifdef __linux__
+/* Sem root (Debian: a interface roda como o usuario) o /etc/shadow nao abre;
+ * quem confere e o unix_chkpwd do PAM (setgid shadow), que so aceita
+ * conferir a senha do proprio usuario. Senha pela entrada padrao. */
+static int chkpwd(const char * user, const char * pass)
+{
+    const char * bin = access("/usr/sbin/unix_chkpwd", X_OK) == 0 ? "/usr/sbin/unix_chkpwd" : "/sbin/unix_chkpwd";
+    int p[2];
+    if(pipe(p) != 0) return 0;
+    pid_t pid = fork();
+    if(pid < 0) { close(p[0]); close(p[1]); return 0; }
+    if(pid == 0) {
+        dup2(p[0], 0);
+        for(int k = 3; k < 256; k++) close(k);
+        signal(SIGCHLD, SIG_DFL);
+        execl(bin, "unix_chkpwd", user, "nonull", (char *)NULL);
+        _exit(127);
+    }
+    close(p[0]);
+    signal(SIGPIPE, SIG_IGN);
+    size_t n = strlen(pass) + 1;        /* o helper le a senha terminada em NUL */
+    if(write(p[1], pass, n) != (ssize_t)n) {}
+    close(p[1]);
+    int st = 0;
+    while(waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+#endif
+
 /* 1 = senha certa, 0 = errada, -1 = conta sem senha ("") */
 static int check_password(const char * user, const char * pass)
 {
 #ifdef __linux__
     FILE * f = fopen("/etc/shadow", "r");
-    if(!f) return 0;
+    if(!f) return pass[0] ? chkpwd(user, pass) : 0;
     char line[512];
     int r = 0;
     size_t ul = strlen(user);
@@ -138,6 +170,9 @@ void session_start(const char * name)
     g_pass = g_err = g_list = g_clock = g_date = NULL;
     shell_build();
     ui_notify(IC_USER, "Bem-vindo", U.user);
+    int ki = ui_app_index("instalar");
+    if(ki >= 0 && ui_apps[ki].in_menu)
+        ui_notify(IC_DISK, "Modo live", "Para guardar tudo no disco, abra o menu e escolha Instalar beleleuOS.");
 }
 
 /* ------------------------------------------------------------- tela */
@@ -247,7 +282,10 @@ void login_power_menu(int32_t x, int32_t y)
         { IC_REDO, "Reiniciar", act_reboot, NULL, false },
         { IC_POWER, "Desligar", act_off, NULL, true },
     };
-    ui_context_menu(x - S(200), y - S(150), items, 3);
+    /* com a tela pedindo senha (Wayland) o "modo texto" seria um atalho
+     * para um terminal sem senha: fica so desligar/reiniciar */
+    if(U.wayland) ui_context_menu(x - S(200), y - S(110), items + 1, 2);
+    else ui_context_menu(x - S(200), y - S(150), items, 3);
 }
 
 void login_show(void)
@@ -256,13 +294,30 @@ void login_show(void)
     if(U.wayland) {
         /* o sistema ja autenticou (e a GUI nem e root para ler /etc/shadow):
          * entra direto como o dono do processo; sair da sessao fecha o labwc */
-        if(g_first) {
-            g_first = false;
-            struct passwd * pw = getpwuid(getuid());
-            session_start(pw ? pw->pw_name : "beleleu");
+        if(!g_first) {
+            beleleu_request_exit();
+            return;
         }
-        else beleleu_request_exit();
-        return;
+        g_first = false;
+        struct passwd * pw = getpwuid(getuid());
+        const char * me = pw ? pw->pw_name : "beleleu";
+        /* instalado com "pedir a senha ao ligar": a tela de entrada aparece
+         * so com o dono da sessao, e a senha e conferida pelo PAM */
+        if(access("/etc/beleleu/pedir-senha", F_OK) != 0) {
+            session_start(me);
+            return;
+        }
+        load_users();
+        int k = find_user(me);
+        if(k < 0) {
+            session_start(me);
+            return;
+        }
+        g_users[0] = g_users[k];
+        g_nusers = 1;
+        g_sel = 0;
+        U.user[0] = 0;
+        goto show;
     }
 #endif
     load_users();
@@ -280,7 +335,9 @@ void login_show(void)
     g_sel = 0;
     if(U.user[0] && find_user(U.user) >= 0) g_sel = find_user(U.user);
     U.user[0] = 0;
-
+#ifdef __linux__
+show:
+#endif
     ui_styles_apply();
     lv_obj_t * old = U.scr;
     lv_obj_t * scr = lv_obj_create(NULL);

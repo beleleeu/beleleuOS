@@ -370,6 +370,7 @@ void app_notes(ui_win_t * w, const char * arg);
 void app_viewer(ui_win_t * w, const char * arg);
 void app_about(ui_win_t * w, const char * arg);
 void app_store(ui_win_t * w, const char * arg);
+void app_install(ui_win_t * w, const char * arg);
 
 /* terminal: descritores para o loop principal */
 int term_fds(int * fds, int max);

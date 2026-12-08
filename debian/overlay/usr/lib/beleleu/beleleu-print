@@ -1,0 +1,13 @@
+#!/bin/sh
+# Captura de tela do beleleuOS (tecla Print). Salva em ~/Imagens.
+#   beleleu-print        tela inteira
+#   beleleu-print area   escolher um retangulo com o mouse (Shift+Print)
+dir="$HOME/Imagens"
+mkdir -p "$dir"
+f="$dir/captura-$(date +%Y-%m-%d_%H-%M-%S).png"
+if [ "$1" = area ]; then
+    g=$(slurp) || exit 0
+    grim -g "$g" "$f"
+else
+    grim "$f"
+fi

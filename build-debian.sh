@@ -107,6 +107,12 @@ PKGS=(
   libgtk-4-1 libwebkitgtk-6.0-4 glib-networking adwaita-icon-theme
   bubblewrap xdg-dbus-proxy
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+  # video do YouTube (MSE: h264parse/vp9parse/opusparse), saida de som e GL
+  gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-pulseaudio gstreamer1.0-alsa
+  # captura de tela (tecla Print)
+  grim slurp
+  # instalador: particionar, formatar, GRUB para BIOS e UEFI
+  fdisk dosfstools e2fsprogs grub-common grub2-common grub-pc-bin grub-efi-amd64-bin
   # som, rede
   pipewire pipewire-pulse wireplumber
   network-manager iproute2 iputils-ping
@@ -158,18 +164,24 @@ in_ch ldd /usr/bin/beleleu-navegador | grep -q 'not found' && die "faltou biblio
 say "overlay (sessao labwc, Loja)"
 cp -a "$ROOT/debian/overlay/." "$CH/"
 chmod 0755 "$CH/usr/bin/bpkg" "$CH/usr/bin/beleleu-wl-session" "$CH/usr/bin/beleleu-desktop-loop" \
-           "$CH/usr/lib/beleleu/beleleu-pkg" "$CH/usr/share/beleleu/labwc/autostart"
+           "$CH/usr/lib/beleleu/beleleu-pkg" "$CH/usr/lib/beleleu/beleleu-instalar" \
+           "$CH/usr/lib/beleleu/beleleu-print" "$CH/usr/share/beleleu/labwc/autostart"
 chmod 0644 "$CH/etc/profile.d/beleleu-session.sh" "$CH/etc/fonts/local.conf" \
            "$CH/etc/firefox/policies/policies.json" \
            "$CH/etc/systemd/journald.conf.d/90-beleleu.conf"
 chmod -R a+rX "$CH/usr/share/themes/beleleu"
-chown root:root "$CH/etc/sudoers.d/beleleu-loja"
-chmod 0440 "$CH/etc/sudoers.d/beleleu-loja"
-in_ch visudo -cf /etc/sudoers.d/beleleu-loja || die "regra do sudo invalida"
 # so os arquivos do overlay, caso o checkout tenha virado CRLF no Windows
 (cd "$ROOT/debian/overlay" && find . -type f) | while read -r f; do
     sed -i 's/\r$//' "$CH/${f#./}"
 done
+for r in beleleu-loja beleleu-instalar; do
+    chown root:root "$CH/etc/sudoers.d/$r"
+    chmod 0440 "$CH/etc/sudoers.d/$r"
+    in_ch visudo -cf "/etc/sudoers.d/$r" || die "regra do sudo invalida: $r"
+done
+chmod -R a+rX "$CH/usr/share/icons/hicolor/scalable/apps"
+# cache velho de icones esconderia o icone novo do navegador
+rm -f "$CH/usr/share/icons/hicolor/icon-theme.cache"
 
 in_ch fc-cache -f >/dev/null
 # links abertos por outros apps (xdg-open, x-www-browser) vao para o navegador do beleleuOS
@@ -256,6 +268,9 @@ mksquashfs "$CH" "$ISO/live/filesystem.squashfs" -comp zstd -Xcompression-level 
 cat > "$ISO/boot/grub/grub.cfg" <<'EOF'
 set timeout=3
 set default=0
+set color_normal=light-gray/black
+set menu_color_normal=light-gray/black
+set menu_color_highlight=white/blue
 menuentry "beleleuOS" {
     linux /live/vmlinuz boot=live persistence persistence-label=BELELEU_DATA quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto
     initrd /live/initrd.img

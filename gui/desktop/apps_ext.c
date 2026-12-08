@@ -127,6 +127,13 @@ void ui_apps_init(void)
     done = true;
     ui_n_apps = 0;
     for(int i = 0; i < ui_n_builtin_apps && ui_n_apps < MAX_APPS; i++) ui_apps[ui_n_apps++] = ui_builtin_apps[i];
+#ifndef _WIN32
+    /* "Instalar beleleuOS" so no live (o instalador some do sistema instalado) */
+    int k = ui_app_index("instalar");
+    if(k >= 0)
+        ui_apps[k].in_menu = access("/run/live/medium", F_OK) == 0 &&
+                             access("/usr/lib/beleleu/beleleu-instalar", X_OK) == 0;
+#endif
     ui_apps_rescan();
 }
 

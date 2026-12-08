@@ -46,7 +46,10 @@
     <repeatRate>25</repeatRate>
     <repeatDelay>400</repeatDelay>
     <!-- Super+B: navegador -->
-    <keybind key="W-b"><action name="Execute" command="sh -c 'exec firefox-esr || exec firefox'" /></keybind>
+    <keybind key="W-b"><action name="Execute" command="beleleu-navegador" /></keybind>
+    <!-- Print: captura a tela inteira; Shift+Print: escolher uma area (vai para ~/Imagens) -->
+    <keybind key="Print"><action name="Execute" command="/usr/lib/beleleu/beleleu-print" /></keybind>
+    <keybind key="S-Print"><action name="Execute" command="/usr/lib/beleleu/beleleu-print area" /></keybind>
   </keyboard>
 
   <mouse><default /></mouse>

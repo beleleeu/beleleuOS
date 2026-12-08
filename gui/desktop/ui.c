@@ -511,6 +511,8 @@ const app_t ui_builtin_apps[] = {
     { "ajustes",   "Ajustes",               IC_SLIDERS,  app_settings, 720, 540, false, true, 0xA7B0BE, 0x5B6575 },
     { "loja",      "Loja",                  IC_STORE,    app_store,    720, 500, false, true, 0xB98CFF, 0x6E3FE0 },
     { "sobre",     "Sobre este computador", IC_INFO,     app_about,    520, 540, false, true, 0x5CD0FF, 0x0A84C8 },
+    /* so aparece no menu quando roda do live (apps_ext.c) */
+    { "instalar",  "Instalar beleleuOS",    IC_DISK,     app_install,  600, 620, false, true, 0x7DE3A0, 0x1E9E58 },
 };
 const int ui_n_builtin_apps = (int)(sizeof(ui_builtin_apps) / sizeof(ui_builtin_apps[0]));
 
@@ -875,7 +877,16 @@ void open_path(const char * path)
         ui_notify(IC_WARN, "Não foi possível abrir", path);
         return;
     }
+    /* PDF, video e musica: o navegador (WebKit) mostra e toca */
+    static const char * const media[] = { "pdf", "mp4", "webm", "mkv", "mov", "ogv", "mp3", "ogg", "oga",
+                                          "opus", "flac", "wav", "m4a", "aac", "gif", "webp", "svg", NULL };
     if(S_ISDIR(st.st_mode)) ui_open_app("arquivos", path);
     else if(is_image_name(path)) ui_open_app("imagens", path);
+#ifdef __linux__
+    else if(has_ext(path, media) && access("/usr/bin/beleleu-navegador", X_OK) == 0) {
+        char * argv[] = { "beleleu-navegador", (char *)path, NULL };
+        run_argv(argv, false);
+    }
+#endif
     else ui_open_app("notas", path);
 }

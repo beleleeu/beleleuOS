@@ -26,6 +26,12 @@ typedef struct {
     GtkNotebook * tabs;
     GtkEntry * url;
     GtkButton * back, * fwd, * reload;
+    GtkMenuButton * dlbtn, * menu;
+    GtkWidget * dlbox, * menubox;
+    GPtrArray * dlrows;
+    guint dl_timer, dl_gen;
+    gboolean editing;       /* a pessoa esta digitando na barra: nao sobrescreve */
+    gboolean setting;       /* o proprio programa esta trocando o texto */
     GtkSearchBar * findbar;
     GtkWidget * find;
     GtkRevealer * note_rev;
@@ -56,6 +62,231 @@ static gboolean real_gpu(void)
 }
 
 static WebKitWebView * new_tab(Win * w, const char * uri, WebKitWebView * related, gboolean focus);
+
+/* --------------------------------------------- historico, favoritos, sessao
+ * Texto simples em ~/.local/share/beleleu-navegador: historico.txt e
+ * favoritos.txt ("endereco<TAB>titulo" por linha) e sessao.txt (as abas
+ * abertas, um endereco por linha, reabertas na proxima vez). */
+
+typedef struct { char * uri; char * title; } Item;
+
+static GtkApplication * g_app;
+static char * g_dir;
+static GPtrArray * g_hist, * g_favs, * g_dls;
+static guint g_dl_gen;
+static unsigned g_dirty;        /* 1 historico, 2 favoritos, 4 sessao */
+static guint g_save_id;
+static gboolean g_frozen;       /* janela fechada no X: as abas ficam guardadas */
+static gboolean g_restored;
+static gboolean g_store_dirty = TRUE;
+#define HIST_MAX 1000
+
+static void item_free(gpointer p)
+{
+    Item * it = p;
+    g_free(it->uri);
+    g_free(it->title);
+    g_free(it);
+}
+
+static char * one_line(const char * s)
+{
+    char * r = g_strdup(s ? s : "");
+    g_strdelimit(r, "\t\r\n", ' ');
+    return r;
+}
+
+static GPtrArray * list_load(const char * name)
+{
+    GPtrArray * a = g_ptr_array_new_with_free_func(item_free);
+    char * path = g_build_filename(g_dir, name, NULL), * txt = NULL;
+    if(g_file_get_contents(path, &txt, NULL, NULL)) {
+        char ** lines = g_strsplit(txt, "\n", -1);
+        for(int i = 0; lines[i]; i++) {
+            if(!*lines[i]) continue;
+            char * tab = strchr(lines[i], '\t');
+            Item * it = g_new0(Item, 1);
+            it->uri = tab ? g_strndup(lines[i], (gsize)(tab - lines[i])) : g_strdup(lines[i]);
+            it->title = g_strdup(tab ? tab + 1 : "");
+            g_ptr_array_add(a, it);
+        }
+        g_strfreev(lines);
+        g_free(txt);
+    }
+    g_free(path);
+    return a;
+}
+
+static void list_save(const char * name, GPtrArray * a)
+{
+    GString * s = g_string_new(NULL);
+    for(guint i = 0; i < a->len; i++) {
+        Item * it = a->pdata[i];
+        g_string_append_printf(s, "%s\t%s\n", it->uri, it->title);
+    }
+    char * path = g_build_filename(g_dir, name, NULL);
+    g_file_set_contents(path, s->str, (gssize)s->len, NULL);
+    g_free(path);
+    g_string_free(s, TRUE);
+}
+
+static int find_item(GPtrArray * a, const char * uri)
+{
+    for(guint i = 0; i < a->len; i++)
+        if(!strcmp(((Item *)a->pdata[i])->uri, uri)) return (int)i;
+    return -1;
+}
+
+static gboolean is_fav(const char * uri) { return uri && find_item(g_favs, uri) >= 0; }
+
+/* aba restaurada que ainda nao foi aberta guarda o endereco em "pendente" */
+static const char * view_uri(WebKitWebView * v)
+{
+    const char * u = webkit_web_view_get_uri(v);
+    return u ? u : g_object_get_data(G_OBJECT(v), "pendente");
+}
+
+static void session_save(void)
+{
+    GString * s = g_string_new(NULL);
+    for(GList * l = gtk_application_get_windows(g_app); l; l = l->next) {
+        Win * w = g_object_get_data(G_OBJECT(l->data), "win");
+        if(!w) continue;
+        int n = gtk_notebook_get_n_pages(w->tabs);
+        for(int i = 0; i < n; i++) {
+            const char * u = view_uri(WEBKIT_WEB_VIEW(gtk_notebook_get_nth_page(w->tabs, i)));
+            if(u && *u && !g_str_has_prefix(u, "data:")) {
+                g_string_append(s, u);
+                g_string_append_c(s, '\n');
+            }
+        }
+    }
+    char * path = g_build_filename(g_dir, "sessao.txt", NULL);
+    g_file_set_contents(path, s->str, (gssize)s->len, NULL);
+    g_free(path);
+    g_string_free(s, TRUE);
+}
+
+static void flush_now(void)
+{
+    if(g_save_id) g_source_remove(g_save_id);
+    g_save_id = 0;
+    if(g_dirty & 1) list_save("historico.txt", g_hist);
+    if(g_dirty & 2) list_save("favoritos.txt", g_favs);
+    if((g_dirty & 4) && !g_frozen) session_save();
+    g_dirty = 0;
+}
+
+static gboolean flush_cb(gpointer u)
+{
+    (void)u;
+    g_save_id = 0;
+    flush_now();
+    return G_SOURCE_REMOVE;
+}
+
+/* grava alguns segundos depois, juntando varias mudancas numa escrita so */
+static void mark(unsigned what)
+{
+    g_dirty |= what;
+    if(!g_save_id) g_save_id = g_timeout_add_seconds(2, flush_cb, NULL);
+}
+
+static void hist_add(const char * uri, const char * title)
+{
+    if(!uri || !(g_str_has_prefix(uri, "http://") || g_str_has_prefix(uri, "https://"))) return;
+    int i = find_item(g_hist, uri);
+    gboolean changed = FALSE;
+    Item * it;
+    if(i == 0) it = g_hist->pdata[0];
+    else {
+        it = i > 0 ? g_ptr_array_steal_index(g_hist, (guint)i) : NULL;
+        if(!it) {
+            it = g_new0(Item, 1);
+            it->uri = g_strdup(uri);
+            it->title = g_strdup("");
+        }
+        g_ptr_array_insert(g_hist, 0, it);
+        while(g_hist->len > HIST_MAX) g_ptr_array_remove_index(g_hist, g_hist->len - 1);
+        changed = TRUE;
+    }
+    if(title && *title && strcmp(it->title, title)) {
+        g_free(it->title);
+        it->title = one_line(title);
+        changed = TRUE;
+    }
+    if(changed) {
+        mark(1);
+        g_store_dirty = TRUE;
+    }
+}
+
+/* ------------------------------------------------- bloqueio de anuncios
+ * Regras de bloqueio de conteudo do proprio WebKit (as mesmas do Safari),
+ * compiladas uma vez: barram anuncios e rastreadores de terceiros conhecidos.
+ * Leve: nada roda em JavaScript, o motor so recusa a requisicao. */
+
+static const char * ADS[] = {
+    "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
+    "google-analytics.com", "googletagservices.com", "adnxs.com", "taboola.com", "outbrain.com",
+    "criteo.com", "criteo.net", "scorecardresearch.com", "amazon-adsystem.com", "pubmatic.com",
+    "rubiconproject.com", "openx.net", "moatads.com", "adsrvr.org", "quantserve.com",
+    "hotjar.com", "advertising.com", "zedo.com", "popads.net", "propellerads.com",
+    "exoclick.com", "adform.net", "smartadserver.com", "yieldmo.com", "casalemedia.com",
+    "bidswitch.net", "3lift.com", "sharethrough.com", "media.net", "onesignal.com", NULL
+};
+
+static WebKitUserContentFilter * g_filter;
+
+static void filter_apply(WebKitWebView * v)
+{
+    if(!g_filter) return;
+    WebKitUserContentManager * m = webkit_web_view_get_user_content_manager(v);
+    if(!m || g_object_get_data(G_OBJECT(m), "anuncios")) return;
+    webkit_user_content_manager_add_filter(m, g_filter);
+    g_object_set_data(G_OBJECT(m), "anuncios", GINT_TO_POINTER(1));
+}
+
+static void filter_saved(GObject * src, GAsyncResult * res, gpointer u)
+{
+    (void)u;
+    GError * e = NULL;
+    g_filter = webkit_user_content_filter_store_save_finish(WEBKIT_USER_CONTENT_FILTER_STORE(src), res, &e);
+    if(!g_filter) {
+        g_warning("bloqueio de anuncios: %s", e ? e->message : "?");
+        g_clear_error(&e);
+        return;
+    }
+    for(GList * l = gtk_application_get_windows(g_app); l; l = l->next) {
+        Win * w = g_object_get_data(G_OBJECT(l->data), "win");
+        if(!w) continue;
+        for(int i = 0; i < gtk_notebook_get_n_pages(w->tabs); i++)
+            filter_apply(WEBKIT_WEB_VIEW(gtk_notebook_get_nth_page(w->tabs, i)));
+    }
+}
+
+static void adblock_init(void)
+{
+    /* cada regra: ^[^:]+://+([^:/]+\.)?dominio\.com[:/] , em JSON */
+    GString * j = g_string_new("[");
+    for(int i = 0; ADS[i]; i++) {
+        g_string_append(j, i ? "," : "");
+        g_string_append(j, "{\"trigger\":{\"url-filter\":\"^[^:]+://+([^:/]+\\\\.)?");
+        for(const char * c = ADS[i]; *c; c++) {
+            if(*c == '.') g_string_append(j, "\\\\.");
+            else g_string_append_c(j, *c);
+        }
+        g_string_append(j, "[:/]\",\"load-type\":[\"third-party\"]},\"action\":{\"type\":\"block\"}}");
+    }
+    g_string_append_c(j, ']');
+    char * dir = g_build_filename(g_dir, "filtros", NULL);
+    WebKitUserContentFilterStore * st = webkit_user_content_filter_store_new(dir);
+    GBytes * b = g_string_free_to_bytes(j);
+    webkit_user_content_filter_store_save(st, "anuncios", b, NULL, filter_saved, NULL);
+    g_bytes_unref(b);
+    g_object_unref(st);
+    g_free(dir);
+}
 
 /* ------------------------------------------------------------- utilidades */
 
@@ -109,6 +340,19 @@ static void notify_brief(Win * w, const char * text)
 
 /* --------------------------------------------------- estado da barra de cima */
 
+static void url_set(Win * w, const char * t)
+{
+    w->setting = TRUE;
+    gtk_editable_set_text(GTK_EDITABLE(w->url), t);
+    w->setting = FALSE;
+}
+
+static void on_url_changed(GtkEditable * e, Win * w)
+{
+    (void)e;
+    if(!w->setting) w->editing = TRUE;
+}
+
 static void sync_bar(Win * w)
 {
     WebKitWebView * v = cur_view(w);
@@ -120,11 +364,16 @@ static void sync_bar(Win * w)
     gtk_widget_set_tooltip_text(GTK_WIDGET(w->reload), loading ? "Parar (Esc)" : "Recarregar (Ctrl+R)");
     double p = webkit_web_view_get_estimated_load_progress(v);
     gtk_entry_set_progress_fraction(w->url, loading && p < 1.0 ? p : 0.0);
-    if(!gtk_widget_has_focus(GTK_WIDGET(w->url)) &&
-       !(gtk_widget_get_focus_child(GTK_WIDGET(w->url)))) {
-        const char * u = webkit_web_view_get_uri(v);
-        gtk_editable_set_text(GTK_EDITABLE(w->url), (!u || !strcmp(u, HOME_URI)) ? "" : u);
-    }
+    /* mostra o endereco sempre, a nao ser que a pessoa esteja digitando outro */
+    const char * u = view_uri(v);
+    gboolean home = !u || !strcmp(u, HOME_URI);
+    if(!w->editing) url_set(w, home ? "" : u);
+    gboolean fav = !home && is_fav(u);
+    gtk_entry_set_icon_from_icon_name(w->url, GTK_ENTRY_ICON_SECONDARY,
+                                      home ? NULL : fav ? "starred-symbolic" : "non-starred-symbolic");
+    if(!home)
+        gtk_entry_set_icon_tooltip_text(w->url, GTK_ENTRY_ICON_SECONDARY,
+                                        fav ? "Tirar dos favoritos (Ctrl+D)" : "Adicionar aos favoritos (Ctrl+D)");
     const char * t = webkit_web_view_get_title(v);
     char * title = g_strdup_printf("%s - Navegador", t && *t ? t : "Nova aba");
     gtk_window_set_title(GTK_WINDOW(w->win), title);
@@ -137,7 +386,7 @@ static void tab_title(Win * w, WebKitWebView * v)
     if(!box) return;
     GtkWidget * lbl = gtk_widget_get_first_child(box);
     const char * t = webkit_web_view_get_title(v);
-    const char * u = webkit_web_view_get_uri(v);
+    const char * u = view_uri(v);
     if(!t || !*t) t = (!u || !strcmp(u, HOME_URI)) ? "Nova aba" : u;
     gtk_label_set_text(GTK_LABEL(lbl), t);
     gtk_widget_set_tooltip_text(box, t);
@@ -147,7 +396,12 @@ static void tab_title(Win * w, WebKitWebView * v)
 
 static void on_view_changed(WebKitWebView * v, GParamSpec * ps, Win * w)
 {
-    (void)ps;
+    const char * name = g_param_spec_get_name(ps);
+    if(!strcmp(name, "uri")) {
+        hist_add(webkit_web_view_get_uri(v), NULL);
+        mark(4);
+    } else if(!strcmp(name, "title"))
+        hist_add(webkit_web_view_get_uri(v), webkit_web_view_get_title(v));
     tab_title(w, v);
     if(v == cur_view(w)) sync_bar(w);
 }
@@ -259,6 +513,7 @@ static WebKitWebView * new_tab(Win * w, const char * uri, WebKitWebView * relate
         webkit_settings_set_enable_media_stream(s, TRUE);
         if(g_soft) webkit_settings_set_hardware_acceleration_policy(s, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
     }
+    filter_apply(v);
     GdkRGBA bg = { 0.086, 0.09, 0.11, 1.0 };
     webkit_web_view_set_background_color(v, &bg);
     gtk_widget_set_hexpand(GTK_WIDGET(v), TRUE);
@@ -313,8 +568,14 @@ static WebKitWebView * new_tab(Win * w, const char * uri, WebKitWebView * relate
 
 static void on_switch_page(GtkNotebook * nb, GtkWidget * page, guint n, Win * w)
 {
-    (void)nb; (void)page; (void)n;
-    gtk_editable_set_text(GTK_EDITABLE(w->url), "");
+    (void)nb; (void)n;
+    w->editing = FALSE;
+    /* aba restaurada: so carrega quando a pessoa abre (poupa memoria) */
+    char * p = g_object_steal_data(G_OBJECT(page), "pendente");
+    if(p) {
+        webkit_web_view_load_uri(WEBKIT_WEB_VIEW(page), p);
+        g_free(p);
+    }
     gtk_widget_grab_focus(page);
     sync_bar(w);
 }
@@ -324,6 +585,7 @@ static void on_page_removed(GtkNotebook * nb, GtkWidget * page, guint n, Win * w
     (void)page; (void)n;
     gtk_notebook_set_show_tabs(nb, gtk_notebook_get_n_pages(nb) > 1);
     sync_bar(w);
+    mark(4);
 }
 
 /* --------------------------------------------------------------- botoes */
@@ -333,9 +595,134 @@ static void on_url_activate(GtkEntry * e, Win * w)
     WebKitWebView * v = cur_view(w);
     if(!v) v = new_tab(w, NULL, NULL, TRUE);
     char * u = to_uri(gtk_editable_get_text(GTK_EDITABLE(e)));
+    w->editing = FALSE;
+    g_free(g_object_steal_data(G_OBJECT(v), "pendente"));
     webkit_web_view_load_uri(v, u);
+    url_set(w, strcmp(u, HOME_URI) ? u : "");
     g_free(u);
     gtk_widget_grab_focus(GTK_WIDGET(v));
+}
+
+/* ------------------------------------------------------------- favoritos */
+
+static void fav_toggle(Win * w)
+{
+    WebKitWebView * v = cur_view(w);
+    const char * u = v ? webkit_web_view_get_uri(v) : NULL;
+    if(!u || !strcmp(u, HOME_URI) || g_str_has_prefix(u, "data:")) return;
+    int i = find_item(g_favs, u);
+    if(i >= 0) {
+        g_ptr_array_remove_index(g_favs, (guint)i);
+        notify_brief(w, "Removido dos favoritos");
+    } else {
+        Item * it = g_new0(Item, 1);
+        it->uri = g_strdup(u);
+        it->title = one_line(webkit_web_view_get_title(v));
+        g_ptr_array_add(g_favs, it);
+        notify_brief(w, "Adicionado aos favoritos (aparece na p\xc3\xa1gina inicial)");
+    }
+    mark(2);
+    g_store_dirty = TRUE;
+    sync_bar(w);
+}
+
+static void on_url_icon(GtkEntry * e, GtkEntryIconPosition pos, Win * w)
+{
+    (void)e;
+    if(pos == GTK_ENTRY_ICON_SECONDARY) fav_toggle(w);
+}
+
+/* ---------------------------------------- sugestoes enquanto digita
+ * GtkEntryCompletion esta marcado como obsoleto no GTK 4.10+, mas segue
+ * funcionando e e bem mais leve que montar uma lista propria. */
+
+G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+
+static GtkListStore * g_store;
+
+static void store_fill(void)
+{
+    if(!g_store || !g_store_dirty) return;
+    g_store_dirty = FALSE;
+    gtk_list_store_clear(g_store);
+    GHashTable * seen = g_hash_table_new(g_str_hash, g_str_equal);
+    GPtrArray * src[2] = { g_favs, g_hist };
+    for(int k = 0; k < 2; k++)
+        for(guint i = 0; i < src[k]->len; i++) {
+            Item * it = src[k]->pdata[i];
+            if(!g_hash_table_add(seen, it->uri)) continue;
+            gtk_list_store_insert_with_values(g_store, NULL, -1, 0, it->uri, 1, it->title, -1);
+        }
+    g_hash_table_destroy(seen);
+}
+
+static gboolean has_ci(const char * hay, const char * key)
+{
+    if(!hay || !*hay) return FALSE;
+    char * f = g_utf8_casefold(hay, -1);
+    gboolean r = strstr(f, key) != NULL;
+    g_free(f);
+    return r;
+}
+
+static gboolean comp_match(GtkEntryCompletion * c, const char * key, GtkTreeIter * iter, gpointer u)
+{
+    (void)u;
+    GtkTreeModel * m = gtk_entry_completion_get_model(c);
+    char * uri = NULL, * title = NULL;
+    gtk_tree_model_get(m, iter, 0, &uri, 1, &title, -1);
+    gboolean ok = has_ci(uri, key) || has_ci(title, key);
+    g_free(uri);
+    g_free(title);
+    return ok;
+}
+
+static gboolean on_match(GtkEntryCompletion * c, GtkTreeModel * m, GtkTreeIter * iter, Win * w)
+{
+    (void)c;
+    char * uri = NULL;
+    gtk_tree_model_get(m, iter, 0, &uri, -1);
+    if(uri) {
+        url_set(w, uri);
+        on_url_activate(w->url, w);
+    }
+    g_free(uri);
+    return TRUE;
+}
+
+static void completion_attach(Win * w)
+{
+    if(!g_store) g_store = gtk_list_store_new(2, G_TYPE_STRING, G_TYPE_STRING);
+    GtkEntryCompletion * c = gtk_entry_completion_new();
+    gtk_entry_completion_set_model(c, GTK_TREE_MODEL(g_store));
+    gtk_entry_completion_set_text_column(c, 1);
+    GtkCellRenderer * r = gtk_cell_renderer_text_new();
+    g_object_set(r, "foreground", "#8a90a0", "ellipsize", PANGO_ELLIPSIZE_END, NULL);
+    gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(c), r, TRUE);
+    gtk_cell_layout_add_attribute(GTK_CELL_LAYOUT(c), r, "text", 0);
+    gtk_entry_completion_set_match_func(c, comp_match, NULL, NULL);
+    gtk_entry_completion_set_minimum_key_length(c, 1);
+    gtk_entry_completion_set_popup_set_width(c, TRUE);
+    g_signal_connect(c, "match-selected", G_CALLBACK(on_match), w);
+    gtk_entry_set_completion(w->url, c);
+    g_object_unref(c);
+}
+
+G_GNUC_END_IGNORE_DEPRECATIONS
+
+static gboolean url_select_all(gpointer p)
+{
+    Win * w = p;
+    if(!w->editing) gtk_editable_select_region(GTK_EDITABLE(w->url), 0, -1);
+    return G_SOURCE_REMOVE;
+}
+
+/* clicou na barra: seleciona tudo, pra digitar por cima */
+static void on_url_enter(GtkEventControllerFocus * f, Win * w)
+{
+    (void)f;
+    store_fill();
+    if(!w->editing) g_idle_add(url_select_all, w);
 }
 
 static void on_back(GtkButton * b, Win * w) { (void)b; WebKitWebView * v = cur_view(w); if(v) webkit_web_view_go_back(v); }
@@ -385,7 +772,16 @@ static gboolean on_key(GtkEventControllerKey * k, guint key, guint code, GdkModi
     gboolean ctrl = (mods & GDK_CONTROL_MASK) != 0, alt = (mods & GDK_ALT_MASK) != 0;
     gboolean shift = (mods & GDK_SHIFT_MASK) != 0;
     WebKitWebView * v = cur_view(w);
+    if(key == GDK_KEY_Escape && w->editing && gtk_widget_get_focus_child(GTK_WIDGET(w->url))) {
+        w->editing = FALSE;     /* desiste do que digitou: volta o endereco */
+        sync_bar(w);
+        if(v) gtk_widget_grab_focus(GTK_WIDGET(v));
+        return TRUE;
+    }
     if(ctrl && (key == GDK_KEY_t || key == GDK_KEY_T)) { new_tab(w, HOME_URI, NULL, TRUE); return TRUE; }
+    if(ctrl && (key == GDK_KEY_d || key == GDK_KEY_D)) { fav_toggle(w); return TRUE; }
+    if(ctrl && (key == GDK_KEY_h || key == GDK_KEY_H)) { gtk_menu_button_popup(w->menu); return TRUE; }
+    if(ctrl && (key == GDK_KEY_j || key == GDK_KEY_J)) { gtk_menu_button_popup(w->dlbtn); return TRUE; }
     if(ctrl && (key == GDK_KEY_w || key == GDK_KEY_W)) { if(v) on_close_view(v, w); return TRUE; }
     if(ctrl && (key == GDK_KEY_l || key == GDK_KEY_L)) {
         gtk_widget_grab_focus(GTK_WIDGET(w->url));
@@ -459,41 +855,267 @@ static gboolean dl_destination(WebKitDownload * d, char * name, Win * w)
     return TRUE;
 }
 
-static void dl_finished(WebKitDownload * d, Win * w)
+static Win * g_last_win;
+
+/* estado guardado no proprio download: 0 baixando, 1 pronto, 2 falhou/cancelado */
+static int dl_state(WebKitDownload * d) { return GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "estado")); }
+
+/* "finished" tambem vem depois de uma falha: so avisa se deu certo */
+static void dl_finished(WebKitDownload * d, gpointer u)
 {
+    (void)u;
+    if(dl_state(d) == 2) return;
+    g_object_set_data(G_OBJECT(d), "estado", GINT_TO_POINTER(1));
+    if(!g_last_win) return;
     const char * dest = webkit_download_get_destination(d);
     char * base = dest ? g_path_get_basename(dest) : g_strdup("arquivo");
     char * t = g_strdup_printf("Download conclu\xc3\xad" "do: %s (pasta Downloads)", base);
-    notify_brief(w, t);
+    notify_brief(g_last_win, t);
     g_free(t);
     g_free(base);
 }
 
-static void dl_failed(WebKitDownload * d, GError * e, Win * w)
+static void dl_failed(WebKitDownload * d, GError * e, gpointer u)
 {
-    (void)d;
-    if(g_error_matches(e, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER)) return;
+    (void)u;
+    g_object_set_data(G_OBJECT(d), "estado", GINT_TO_POINTER(2));
+    if(g_error_matches(e, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER) || !g_last_win) return;
     char * t = g_strdup_printf("O download falhou: %s", e->message);
-    notify_brief(w, t);
+    notify_brief(g_last_win, t);
     g_free(t);
 }
-
-static Win * g_last_win;
 
 static void on_download(WebKitNetworkSession * s, WebKitDownload * d, gpointer u)
 {
     (void)s; (void)u;
     Win * w = g_last_win;
-    if(!w) return;
-    g_signal_connect(d, "decide-destination", G_CALLBACK(dl_destination), w);
-    g_signal_connect(d, "finished", G_CALLBACK(dl_finished), w);
-    g_signal_connect(d, "failed", G_CALLBACK(dl_failed), w);
-    notify(w, "Baixando...");
+    g_signal_connect(d, "decide-destination", G_CALLBACK(dl_destination), NULL);
+    g_signal_connect(d, "finished", G_CALLBACK(dl_finished), NULL);
+    g_signal_connect(d, "failed", G_CALLBACK(dl_failed), NULL);
+    g_ptr_array_add(g_dls, g_object_ref(d));
+    while(g_dls->len > 30) g_ptr_array_remove_index(g_dls, 0);
+    g_dl_gen++;
+    if(w) gtk_menu_button_popup(w->dlbtn);
+}
+
+/* ------------------------------------------------------ painel de downloads */
+
+typedef struct { WebKitDownload * d; GtkLabel * lbl; GtkProgressBar * bar; GtkButton * btn; } DlRow;
+
+static void dl_row_update(DlRow * r)
+{
+    int st = dl_state(r->d);
+    const char * dest = webkit_download_get_destination(r->d);
+    char * base = dest ? g_path_get_basename(dest) : g_strdup("...");
+    double p = st == 1 ? 1.0 : webkit_download_get_estimated_progress(r->d);
+    char * t = st == 1 ? g_strdup_printf("%s - conclu\xc3\xad" "do", base)
+             : st == 2 ? g_strdup_printf("%s - n\xc3\xa3o terminou", base)
+             : g_strdup_printf("%s - %d%%", base, (int)(p * 100));
+    gtk_label_set_text(r->lbl, t);
+    gtk_widget_set_tooltip_text(GTK_WIDGET(r->lbl), dest ? dest : base);
+    gtk_progress_bar_set_fraction(r->bar, p);
+    gtk_widget_set_visible(GTK_WIDGET(r->bar), st == 0);
+    gtk_button_set_label(r->btn, st == 0 ? "Cancelar" : "Abrir");
+    gtk_widget_set_visible(GTK_WIDGET(r->btn), st != 2);
+    g_free(t);
+    g_free(base);
+}
+
+/* so abre aqui dentro o que o navegador sabe mostrar (pdf, imagem, video...) */
+static gboolean viewable(const char * path)
+{
+    char * ct = g_content_type_guess(path, NULL, 0, NULL);
+    char * mime = ct ? g_content_type_get_mime_type(ct) : NULL;
+    gboolean ok = mime && (g_str_has_prefix(mime, "image/") || g_str_has_prefix(mime, "video/") ||
+                           g_str_has_prefix(mime, "audio/") || g_str_has_prefix(mime, "text/") ||
+                           !strcmp(mime, "application/pdf"));
+    g_free(mime);
+    g_free(ct);
+    return ok;
+}
+
+static void dl_btn_clicked(GtkButton * b, Win * w)
+{
+    WebKitDownload * d = g_object_get_data(G_OBJECT(b), "dl");
+    if(dl_state(d) == 0) {
+        webkit_download_cancel(d);
+        return;
+    }
+    const char * dest = webkit_download_get_destination(d);
+    if(!dest) return;
+    gtk_menu_button_popdown(w->dlbtn);
+    char * uri = g_filename_to_uri(dest, NULL, NULL);
+    if(viewable(dest)) new_tab(w, uri, NULL, TRUE);
+    else if(!uri || !g_app_info_launch_default_for_uri(uri, NULL, NULL))
+        notify_brief(w, "Nenhum programa instalado abre esse tipo de arquivo (est\xc3\xa1 na pasta Downloads)");
+    g_free(uri);
+}
+
+static GtkWidget * pop_head(const char * text)
+{
+    GtkWidget * l = gtk_label_new(text);
+    gtk_widget_add_css_class(l, "heading");
+    gtk_label_set_xalign(GTK_LABEL(l), 0);
+    gtk_widget_set_margin_top(l, 6);
+    gtk_widget_set_margin_bottom(l, 4);
+    gtk_widget_set_margin_start(l, 8);
+    return l;
+}
+
+static GtkWidget * pop_dim(const char * text)
+{
+    GtkWidget * l = gtk_label_new(text);
+    gtk_widget_add_css_class(l, "dim-label");
+    gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(l), 0);
+    gtk_widget_set_margin_start(l, 8);
+    gtk_widget_set_margin_bottom(l, 6);
+    return l;
+}
+
+static void box_clear(GtkWidget * box)
+{
+    GtkWidget * c;
+    while((c = gtk_widget_get_first_child(box))) gtk_box_remove(GTK_BOX(box), c);
+}
+
+static void dl_fill(Win * w)
+{
+    box_clear(w->dlbox);
+    g_ptr_array_set_size(w->dlrows, 0);
+    w->dl_gen = g_dl_gen;
+    gtk_box_append(GTK_BOX(w->dlbox), pop_head("Downloads"));
+    if(!g_dls->len)
+        gtk_box_append(GTK_BOX(w->dlbox), pop_dim("Nada baixado ainda. Os arquivos v\xc3\xa3o para a pasta Downloads."));
+    for(guint i = g_dls->len; i-- > 0;) {
+        DlRow * r = g_new0(DlRow, 1);
+        r->d = g_dls->pdata[i];
+        GtkWidget * row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+        GtkWidget * top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_widget_set_margin_start(row, 8);
+        gtk_widget_set_margin_end(row, 8);
+        gtk_widget_set_margin_bottom(row, 8);
+        r->lbl = GTK_LABEL(gtk_label_new(""));
+        gtk_label_set_ellipsize(r->lbl, PANGO_ELLIPSIZE_MIDDLE);
+        gtk_label_set_xalign(r->lbl, 0);
+        gtk_widget_set_hexpand(GTK_WIDGET(r->lbl), TRUE);
+        r->btn = GTK_BUTTON(gtk_button_new_with_label("Abrir"));
+        g_object_set_data(G_OBJECT(r->btn), "dl", r->d);
+        g_signal_connect(r->btn, "clicked", G_CALLBACK(dl_btn_clicked), w);
+        r->bar = GTK_PROGRESS_BAR(gtk_progress_bar_new());
+        gtk_box_append(GTK_BOX(top), GTK_WIDGET(r->lbl));
+        gtk_box_append(GTK_BOX(top), GTK_WIDGET(r->btn));
+        gtk_box_append(GTK_BOX(row), top);
+        gtk_box_append(GTK_BOX(row), GTK_WIDGET(r->bar));
+        gtk_box_append(GTK_BOX(w->dlbox), row);
+        g_ptr_array_add(w->dlrows, r);
+        dl_row_update(r);
+    }
+}
+
+static gboolean dl_tick(gpointer p)
+{
+    Win * w = p;
+    if(w->dl_gen != g_dl_gen) dl_fill(w);
+    else for(guint i = 0; i < w->dlrows->len; i++) dl_row_update(w->dlrows->pdata[i]);
+    return G_SOURCE_CONTINUE;
+}
+
+static void on_dl_show(GtkWidget * p, Win * w)
+{
+    (void)p;
+    dl_fill(w);
+    if(!w->dl_timer) w->dl_timer = g_timeout_add(500, dl_tick, w);
+}
+
+static void on_dl_hide(GtkWidget * p, Win * w)
+{
+    (void)p;
+    if(w->dl_timer) g_source_remove(w->dl_timer);
+    w->dl_timer = 0;
+}
+
+/* ------------------------------------------- menu de favoritos e historico */
+
+static void menu_open_uri(GtkButton * b, Win * w)
+{
+    const char * u = g_object_get_data(G_OBJECT(b), "uri");
+    gtk_menu_button_popdown(w->menu);
+    WebKitWebView * v = cur_view(w);
+    if(!v) v = new_tab(w, NULL, NULL, TRUE);
+    w->editing = FALSE;
+    if(u) webkit_web_view_load_uri(v, u);
+    gtk_widget_grab_focus(GTK_WIDGET(v));
+}
+
+static GtkWidget * menu_row(Win * w, Item * it)
+{
+    GtkWidget * b = gtk_button_new();
+    gtk_widget_add_css_class(b, "flat");
+    GtkWidget * l = gtk_label_new(*it->title ? it->title : it->uri);
+    gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+    gtk_label_set_xalign(GTK_LABEL(l), 0);
+    gtk_button_set_child(GTK_BUTTON(b), l);
+    gtk_widget_set_tooltip_text(b, it->uri);
+    g_object_set_data_full(G_OBJECT(b), "uri", g_strdup(it->uri), g_free);
+    g_signal_connect(b, "clicked", G_CALLBACK(menu_open_uri), w);
+    return b;
+}
+
+static void on_clear_hist(GtkButton * b, Win * w)
+{
+    (void)b;
+    g_ptr_array_set_size(g_hist, 0);
+    mark(1);
+    g_store_dirty = TRUE;
+    gtk_menu_button_popdown(w->menu);
+    notify_brief(w, "Hist\xc3\xb3rico apagado");
+}
+
+static void on_menu_show(GtkWidget * p, Win * w)
+{
+    (void)p;
+    box_clear(w->menubox);
+    gtk_box_append(GTK_BOX(w->menubox), pop_head("Favoritos"));
+    if(!g_favs->len)
+        gtk_box_append(GTK_BOX(w->menubox),
+                       pop_dim("Nenhum ainda: clique na estrela da barra de endere\xc3\xa7o (ou Ctrl+D)."));
+    for(guint i = 0; i < g_favs->len; i++) gtk_box_append(GTK_BOX(w->menubox), menu_row(w, g_favs->pdata[i]));
+    gtk_box_append(GTK_BOX(w->menubox), pop_head("Hist\xc3\xb3rico"));
+    if(!g_hist->len) gtk_box_append(GTK_BOX(w->menubox), pop_dim("Vazio."));
+    for(guint i = 0; i < g_hist->len && i < 25; i++) gtk_box_append(GTK_BOX(w->menubox), menu_row(w, g_hist->pdata[i]));
+    if(g_hist->len) {
+        GtkWidget * c = gtk_button_new_with_label("Apagar hist\xc3\xb3rico");
+        gtk_widget_set_margin_top(c, 6);
+        g_signal_connect(c, "clicked", G_CALLBACK(on_clear_hist), w);
+        gtk_box_append(GTK_BOX(w->menubox), c);
+    }
+}
+
+static GtkMenuButton * pop_button(const char * icon, const char * tip, GtkWidget ** box, GCallback show,
+                                  GCallback hide, Win * w)
+{
+    GtkWidget * mb = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(mb), icon);
+    gtk_widget_set_tooltip_text(mb, tip);
+    GtkWidget * pop = gtk_popover_new();
+    GtkWidget * sc = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sc), TRUE);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sc), 460);
+    *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_set_size_request(*box, 380, -1);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sc), *box);
+    gtk_popover_set_child(GTK_POPOVER(pop), sc);
+    gtk_menu_button_set_popover(GTK_MENU_BUTTON(mb), pop);
+    g_signal_connect(pop, "show", show, w);
+    if(hide) g_signal_connect(pop, "hide", hide, w);
+    return GTK_MENU_BUTTON(mb);
 }
 
 /* ------------------------------------------------------- pagina inicial */
 
-static const char HOME_HTML[] =
+static const char HOME_HEAD[] =
     "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>Nova aba</title><style>"
     "html,body{height:100%;margin:0}"
     "body{background:radial-gradient(1200px 600px at 50% -10%,#2b2f6b 0%,#16171c 60%);color:#e8e9ee;"
@@ -508,23 +1130,48 @@ static const char HOME_HTML[] =
     ".s a b{width:56px;height:56px;border-radius:16px;background:#262833;display:flex;align-items:center;"
     "justify-content:center;font-size:22px;color:#fff;border:1px solid #333645}"
     ".s a:hover b{background:#30333f}"
+    ".s a i{font-style:normal;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
     "</style></head><body><h1>beleleuOS</h1>"
     "<form action='https://duckduckgo.com/' method='get'><input name='q' placeholder='Pesquisar ou digitar endere\xc3\xa7o' autofocus></form>"
-    "<div class='s'>"
+    "<div class='s'>";
+
+static const char HOME_TILES[] =
     "<a href='https://www.youtube.com'><b style='background:#c4302b'>&#9654;</b>YouTube</a>"
     "<a href='https://www.google.com'><b>G</b>Google</a>"
     "<a href='https://pt.wikipedia.org'><b>W</b>Wikip\xc3\xa9" "dia</a>"
     "<a href='https://github.com'><b>&lt;/&gt;</b>GitHub</a>"
     "<a href='https://web.whatsapp.com'><b style='background:#1f8f4e'>&#9993;</b>WhatsApp</a>"
-    "<a href='https://www.reddit.com'><b style='background:#d94a1a'>r</b>Reddit</a>"
-    "</div></body></html>";
+    "<a href='https://www.reddit.com'><b style='background:#d94a1a'>r</b>Reddit</a>";
+
+/* favorito vira um atalho na pagina inicial: letra do site + nome */
+static void home_tile(GString * s, Item * it)
+{
+    GUri * gu = g_uri_parse(it->uri, G_URI_FLAGS_NONE, NULL);
+    const char * host = gu ? g_uri_get_host(gu) : NULL;
+    if(host && g_str_has_prefix(host, "www.")) host += 4;
+    char letter = host && g_ascii_isalnum(host[0]) ? g_ascii_toupper(host[0]) : '*';
+    char * eu = g_markup_escape_text(it->uri, -1);
+    char * et = g_markup_escape_text(*it->title ? it->title : (host ? host : it->uri), -1);
+    g_string_append_printf(s, "<a href='%s' title='%s'><b style='background:#2d4f8a'>%c</b><i>%s</i></a>",
+                           eu, et, letter, et);
+    g_free(eu);
+    g_free(et);
+    if(gu) g_uri_unref(gu);
+}
 
 static void home_scheme(WebKitURISchemeRequest * req, gpointer u)
 {
     (void)u;
-    GInputStream * st = g_memory_input_stream_new_from_data(HOME_HTML, (gssize)strlen(HOME_HTML), NULL);
-    webkit_uri_scheme_request_finish(req, st, (gint64)strlen(HOME_HTML), "text/html");
+    GString * s = g_string_new(HOME_HEAD);
+    for(guint i = 0; i < g_favs->len && i < 18; i++) home_tile(s, g_favs->pdata[i]);
+    g_string_append(s, HOME_TILES);
+    g_string_append(s, "</div></body></html>");
+    gint64 len = (gint64)s->len;
+    GBytes * b = g_string_free_to_bytes(s);
+    GInputStream * st = g_memory_input_stream_new_from_bytes(b);
+    webkit_uri_scheme_request_finish(req, st, len, "text/html");
     g_object_unref(st);
+    g_bytes_unref(b);
 }
 
 /* ------------------------------------------------------------------ janela */
@@ -541,6 +1188,8 @@ static void win_destroy(GtkWidget * wd, Win * w)
 {
     (void)wd;
     if(w->note_timer) g_source_remove(w->note_timer);
+    if(w->dl_timer) g_source_remove(w->dl_timer);
+    g_ptr_array_unref(w->dlrows);
     if(g_last_win == w) g_last_win = NULL;
     g_free(w);
 }
@@ -552,6 +1201,18 @@ static gboolean win_focus(GtkWindow * win, GParamSpec * ps, Win * w)
     return FALSE;
 }
 
+/* fechou a janela no X: guarda as abas para reabrir na proxima vez */
+static gboolean on_close_request(GtkWindow * win, Win * w)
+{
+    (void)win; (void)w;
+    if(g_list_length(gtk_application_get_windows(g_app)) <= 1) {
+        mark(4);
+        flush_now();
+        g_frozen = TRUE;
+    }
+    return FALSE;
+}
+
 static Win * new_window(GtkApplication * app)
 {
     Win * w = g_new0(Win, 1);
@@ -559,7 +1220,9 @@ static Win * new_window(GtkApplication * app)
     gtk_widget_add_css_class(GTK_WIDGET(w->win), "navegador");
     gtk_window_set_default_size(GTK_WINDOW(w->win), 1100, 720);
     gtk_window_set_title(GTK_WINDOW(w->win), "Navegador");
-    gtk_window_set_icon_name(GTK_WINDOW(w->win), "web-browser");
+    gtk_window_set_icon_name(GTK_WINDOW(w->win), APP_ID);
+    g_object_set_data(G_OBJECT(w->win), "win", w);
+    w->dlrows = g_ptr_array_new_with_free_func(g_free);
 
     GtkWidget * hb = gtk_header_bar_new();
     w->back = GTK_BUTTON(gtk_button_new_from_icon_name("go-previous-symbolic"));
@@ -584,12 +1247,24 @@ static Win * new_window(GtkApplication * app)
     gtk_widget_set_hexpand(GTK_WIDGET(w->url), TRUE);
     gtk_widget_set_size_request(GTK_WIDGET(w->url), 320, -1);
     g_signal_connect(w->url, "activate", G_CALLBACK(on_url_activate), w);
+    g_signal_connect(w->url, "changed", G_CALLBACK(on_url_changed), w);
+    g_signal_connect(w->url, "icon-press", G_CALLBACK(on_url_icon), w);
+    GtkEventController * fc = gtk_event_controller_focus_new();
+    g_signal_connect(fc, "enter", G_CALLBACK(on_url_enter), w);
+    gtk_widget_add_controller(GTK_WIDGET(w->url), fc);
+    completion_attach(w);
     gtk_header_bar_set_title_widget(GTK_HEADER_BAR(hb), GTK_WIDGET(w->url));
 
     GtkWidget * plus = gtk_button_new_from_icon_name("list-add-symbolic");
     gtk_widget_set_tooltip_text(plus, "Nova aba (Ctrl+T)");
     g_signal_connect(plus, "clicked", G_CALLBACK(on_newtab), w);
     gtk_header_bar_pack_end(GTK_HEADER_BAR(hb), plus);
+    w->menu = pop_button("open-menu-symbolic", "Favoritos e hist\xc3\xb3rico (Ctrl+H)", &w->menubox,
+                         G_CALLBACK(on_menu_show), NULL, w);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(hb), GTK_WIDGET(w->menu));
+    w->dlbtn = pop_button("folder-download-symbolic", "Downloads (Ctrl+J)", &w->dlbox,
+                          G_CALLBACK(on_dl_show), G_CALLBACK(on_dl_hide), w);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(hb), GTK_WIDGET(w->dlbtn));
     gtk_window_set_titlebar(GTK_WINDOW(w->win), hb);
 
     GtkWidget * vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -631,6 +1306,7 @@ static Win * new_window(GtkApplication * app)
     gtk_widget_add_controller(GTK_WIDGET(w->win), k);
     g_signal_connect(w->win, "destroy", G_CALLBACK(win_destroy), w);
     g_signal_connect(w->win, "notify::is-active", G_CALLBACK(win_focus), w);
+    g_signal_connect(w->win, "close-request", G_CALLBACK(on_close_request), w);
     g_last_win = w;
     return w;
 }
@@ -660,6 +1336,13 @@ static void on_startup(GtkApplication * app, gpointer u)
     webkit_network_session_set_itp_enabled(g_net, TRUE);   /* bloqueia rastreio entre sites */
     g_signal_connect(g_net, "download-started", G_CALLBACK(on_download), NULL);
 
+    g_dir = g_build_filename(g_get_user_data_dir(), "beleleu-navegador", NULL);
+    g_mkdir_with_parents(g_dir, 0700);
+    g_hist = list_load("historico.txt");
+    g_favs = list_load("favoritos.txt");
+    g_dls = g_ptr_array_new_with_free_func(g_object_unref);
+    adblock_init();
+
     WebKitWebContext * ctx = webkit_web_context_get_default();
     webkit_web_context_set_cache_model(ctx, WEBKIT_CACHE_MODEL_WEB_BROWSER);
     webkit_web_context_register_uri_scheme(ctx, "beleleu", home_scheme, NULL, NULL);
@@ -668,12 +1351,46 @@ static void on_startup(GtkApplication * app, gpointer u)
     webkit_web_context_set_spell_checking_enabled(ctx, FALSE);
 }
 
+/* reabre as abas da ultima vez; so a primeira carrega agora, as outras
+ * quando a pessoa clicar nelas */
+static gboolean session_restore(Win * w)
+{
+    char * path = g_build_filename(g_dir, "sessao.txt", NULL), * txt = NULL;
+    int n = 0;
+    if(g_file_get_contents(path, &txt, NULL, NULL)) {
+        char ** lines = g_strsplit(txt, "\n", -1);
+        for(int i = 0; lines[i] && n < 40; i++) {
+            if(!*lines[i]) continue;
+            if(n == 0) new_tab(w, lines[i], NULL, TRUE);
+            else {
+                WebKitWebView * v = new_tab(w, NULL, NULL, FALSE);
+                g_object_set_data_full(G_OBJECT(v), "pendente", g_strdup(lines[i]), g_free);
+                tab_title(w, v);
+            }
+            n++;
+        }
+        g_strfreev(lines);
+        g_free(txt);
+    }
+    g_free(path);
+    return n > 0;
+}
+
 static void on_activate(GtkApplication * app, gpointer u)
 {
     (void)u;
     Win * w = new_window(app);
-    new_tab(w, HOME_URI, NULL, TRUE);
+    gboolean first = !g_restored;
+    g_restored = TRUE;
+    g_frozen = FALSE;
+    if(!(first && session_restore(w))) new_tab(w, HOME_URI, NULL, TRUE);
     gtk_window_present(GTK_WINDOW(w->win));
+}
+
+static void on_shutdown(GApplication * app, gpointer u)
+{
+    (void)app; (void)u;
+    flush_now();
 }
 
 static void on_open(GApplication * app, GFile ** files, int n, const char * hint, gpointer u)
@@ -681,6 +1398,8 @@ static void on_open(GApplication * app, GFile ** files, int n, const char * hint
     (void)hint; (void)u;
     /* link aberto por outro app: aba nova na janela que ja existe */
     Win * w = g_last_win;
+    g_restored = TRUE;
+    g_frozen = FALSE;
     if(!w) w = new_window(GTK_APPLICATION(app));
     for(int i = 0; i < n; i++) {
         char * uri = g_file_get_uri(files[i]);
@@ -701,6 +1420,8 @@ int main(int argc, char ** argv)
         g_setenv("LIBGL_ALWAYS_SOFTWARE", "1", FALSE);
     }
     GtkApplication * app = gtk_application_new(APP_ID, G_APPLICATION_HANDLES_OPEN);
+    g_app = app;
+    g_signal_connect(app, "shutdown", G_CALLBACK(on_shutdown), NULL);
     g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);
     g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
     g_signal_connect(app, "open", G_CALLBACK(on_open), NULL);
