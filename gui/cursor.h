@@ -13,4 +13,9 @@ void beleleu_cursor_update(lv_indev_t * indev);
  * desenha o cursor dele fora dela). */
 void beleleu_cursor_show(bool show);
 
+/* Wayland: o compositor desenha o cursor (fica liso mesmo com a interface
+ * ocupada; no VirtualBox e o cursor do host). A imagem do LVGL some. */
+typedef void (*beleleu_cursor_hw_fn)(const uint32_t * argb, int w, int h, int hot_x, int hot_y);
+void beleleu_cursor_use_hw(beleleu_cursor_hw_fn fn);
+
 #endif

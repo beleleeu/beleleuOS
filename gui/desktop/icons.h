@@ -88,5 +88,6 @@
 #define IC_PLAY         "\xEF\x81\x8B" /* f04b */
 #define IC_BRUSH        "\xEF\x87\xBC" /* f1fc */
 #define IC_CODE         "\xEF\x84\xA1" /* f121 */
+#define IC_GLOBE        "\xEF\x82\xAC" /* f0ac */
 
 #endif

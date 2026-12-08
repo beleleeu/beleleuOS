@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Navegador
+GenericName=Navegador de internet
+Comment=Navegue na internet
+Exec=beleleu-navegador %U
+Icon=web-browser
+Terminal=false
+StartupNotify=true
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;

@@ -240,6 +240,17 @@ static void sel_paint(void)
         lv_obj_scroll_to_view(SP.res[SP.sel].row, LV_ANIM_OFF);
 }
 
+/* navegador para a busca na web: o do beleleuOS, ou o Firefox se so ele existir */
+static int web_app(void)
+{
+    const char * ids[] = { "navegador", "firefox" };
+    for(int k = 0; k < 2; k++) {
+        int i = ui_app_index(ids[k]);
+        if(i >= 0 && ui_apps[i].exec) return i;
+    }
+    return -1;
+}
+
 static void activate(int i)
 {
     if(i < 0 || i >= SP.n) return;
@@ -253,8 +264,8 @@ static void activate(int i)
         case R_SET: ui_open_app("ajustes", r.arg); break;
         case R_FILE: open_path(r.path); break;
         case R_WEB: {
-            int ff = ui_app_index("firefox");
-            if(ff < 0 || !ui_apps[ff].exec) break;
+            int ff = web_app();
+            if(ff < 0) break;
             char url[700] = "https://duckduckgo.com/?q=";
             size_t o = strlen(url);
             for(const unsigned char * s = (const unsigned char *)q; *s && o + 4 < sizeof url; s++) {
@@ -264,7 +275,7 @@ static void activate(int i)
             }
             url[o] = 0;
             char * argv[] = { (char *)ui_apps[ff].exec, url, NULL };
-            if(run_argv(argv, false) != 0) ui_notify(IC_WARN, "Busca", "Não foi possível abrir o Firefox.");
+            if(run_argv(argv, false) != 0) ui_notify(IC_WARN, "Busca", "Não foi possível abrir o navegador.");
             break;
         }
     }
@@ -415,12 +426,12 @@ static void refill(void)
     }
 
     /* web */
-    int ff = ui_app_index("firefox");
-    if(ff >= 0 && ui_apps[ff].exec) {
+    int ff = web_app();
+    if(ff >= 0) {
         res_t * r = add(R_WEB);
         if(r) {
             snprintf(r->title, sizeof r->title, "Buscar \"%s\" na web", SP.web_q);
-            snprintf(r->sub, sizeof r->sub, "Firefox");
+            snprintf(r->sub, sizeof r->sub, "%s", ui_apps[ff].name);
             section("Web");
             make_row(SP.n - 1, IC_SEARCH, 0x7DB4FF, 0x1A62D8);
         }

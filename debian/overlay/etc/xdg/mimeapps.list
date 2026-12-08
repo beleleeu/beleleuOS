@@ -1,0 +1,5 @@
+[Default Applications]
+text/html=org.beleleu.Navegador.desktop
+application/xhtml+xml=org.beleleu.Navegador.desktop
+x-scheme-handler/http=org.beleleu.Navegador.desktop
+x-scheme-handler/https=org.beleleu.Navegador.desktop

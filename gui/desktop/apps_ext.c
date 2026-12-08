@@ -37,6 +37,8 @@ typedef struct {
 } ext_def_t;
 
 static const ext_def_t CATALOG[] = {
+    { "navegador", "Navegador",  IC_GLOBE,   0x7DB4FF, 0x1F6FEB, "beleleu-navegador",
+      "org.beleleu.Navegador|beleleu-navegador" },
     { "firefox",  "Firefox",     IC_FIREFOX, 0xFFB341, 0xE8461E, "firefox-esr|firefox",
       "firefox-esr|firefox|org.mozilla.firefox|Navigator" },
     { "chromium", "Chromium",    IC_CHROME,  0x7DB4FF, 0x1A62D8, "chromium|chromium-browser", "chromium|chromium-browser" },
@@ -74,7 +76,7 @@ static bool find_bin(const char * list, char * out, size_t n)
     return false;
 #else
     /* previa no Windows: finge que os principais estao instalados */
-    if(strstr(list, "firefox") || strstr(list, "discord") || strstr(list, "spotify")) {
+    if(strstr(list, "navegador") || strstr(list, "firefox") || strstr(list, "discord") || strstr(list, "spotify")) {
         snprintf(out, n, "%s", list);
         return true;
     }

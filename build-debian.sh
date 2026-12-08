@@ -103,8 +103,10 @@ PKGS=(
   # sessao grafica
   labwc xwayland xdg-desktop-portal-wlr xdg-utils
   fonts-dejavu-core fonts-noto-core fonts-inter fontconfig dmz-cursor-theme
-  # apps que ja vem
-  firefox-esr firefox-esr-l10n-pt-br
+  # navegador do beleleuOS (motor WebKit; o Firefox continua na Loja)
+  libgtk-4-1 libwebkitgtk-6.0-4 glib-networking adwaita-icon-theme
+  bubblewrap xdg-dbus-proxy
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
   # som, rede
   pipewire pipewire-pulse wireplumber
   network-manager iproute2 iputils-ping
@@ -129,17 +131,20 @@ echo America/Sao_Paulo > "$CH/etc/timezone"
 # ------------------------------------------------------------- interface
 say "LVGL + interface (compilada dentro do chroot, contra as libs do Debian)"
 bash "$ROOT/tools/prep-lvgl.sh"
-BUILD_DEPS=(build-essential cmake pkg-config libdrm-dev libcrypt-dev libwayland-dev wayland-protocols)
+BUILD_DEPS=(build-essential cmake pkg-config libdrm-dev libcrypt-dev libwayland-dev wayland-protocols
+            libgtk-4-dev libwebkitgtk-6.0-dev)
 in_ch apt-get install -y "${BUILD_DEPS[@]}"
 SRC="$CH/usr/src/beleleu"
 mkdir -p "$SRC"
-cp -a "$ROOT/gui" "$ROOT/lvgl" "$SRC/"
+cp -a "$ROOT/gui" "$ROOT/lvgl" "$ROOT/navegador" "$SRC/"
 rm -rf "$SRC/gui/build"
 in_ch cmake -S /usr/src/beleleu/gui -B /usr/src/beleleu/build -DCMAKE_BUILD_TYPE=Release
 in_ch cmake --build /usr/src/beleleu/build -j"$(nproc)"
 grep -qa wl_display_connect "$SRC/build/beleleuOS_GUI" \
     || die "a interface compilou sem suporte a Wayland (faltou libwayland-dev/wayland-protocols?)"
 install -D -m 0755 "$SRC/build/beleleuOS_GUI" "$CH/usr/bin/beleleuOS_GUI"
+in_ch sh -c 'cc -O2 -Wall /usr/src/beleleu/navegador/navegador.c -o /usr/src/beleleu/beleleu-navegador               $(pkg-config --cflags --libs gtk4 webkitgtk-6.0)'     || die "o navegador nao compilou"
+install -D -m 0755 "$SRC/beleleu-navegador" "$CH/usr/bin/beleleu-navegador"
 install -d "$CH/usr/share/beleleu/licencas" "$CH/usr/share/beleleu/wallpapers"
 install -m 0644 "$ROOT"/gui/fonts/LICENSE-*.txt "$CH/usr/share/beleleu/licencas/"
 [ -f "$ROOT/lvgl/LICENCE.txt" ] && install -m 0644 "$ROOT/lvgl/LICENCE.txt" "$CH/usr/share/beleleu/licencas/LICENSE-LVGL.txt"
@@ -147,6 +152,7 @@ rm -rf "$SRC"
 in_ch apt-get purge -y --autoremove "${BUILD_DEPS[@]}"
 # a interface ainda precisa achar todas as libs depois de tirar as de compilar
 in_ch ldd /usr/bin/beleleuOS_GUI | grep -q 'not found' && die "faltou biblioteca para beleleuOS_GUI"
+in_ch ldd /usr/bin/beleleu-navegador | grep -q 'not found' && die "faltou biblioteca para o navegador"
 
 # ------------------------------------------------------------- arquivos do beleleuOS
 say "overlay (sessao labwc, Loja)"
@@ -166,6 +172,9 @@ in_ch visudo -cf /etc/sudoers.d/beleleu-loja || die "regra do sudo invalida"
 done
 
 in_ch fc-cache -f >/dev/null
+# links abertos por outros apps (xdg-open, x-www-browser) vao para o navegador do beleleuOS
+in_ch update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/bin/beleleu-navegador 90
+in_ch update-desktop-database -q /usr/share/applications 2>/dev/null || true
 
 # ------------------------------------------------------------- usuario
 say "usuario $USER_NAME (entra sozinho no tty1)"

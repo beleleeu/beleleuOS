@@ -557,7 +557,11 @@ static void prefs_defaults(void)
     for(int i = 0; i < 6; i++) {
         snprintf(U.p.pins[U.p.n_pins++], sizeof U.p.pins[0], "%s", def[i]);
         /* navegador instalado (Debian): logo depois de Arquivos */
-        if(i == 0 && ui_app_index("firefox") >= 0) snprintf(U.p.pins[U.p.n_pins++], sizeof U.p.pins[0], "firefox");
+        if(i == 0) {
+            const char * web = ui_app_index("navegador") >= 0 ? "navegador" :
+                               ui_app_index("firefox") >= 0 ? "firefox" : NULL;
+            if(web) snprintf(U.p.pins[U.p.n_pins++], sizeof U.p.pins[0], "%s", web);
+        }
     }
 }
 

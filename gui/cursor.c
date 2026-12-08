@@ -90,6 +90,7 @@ enum { SH_ARROW, SH_HAND, SH_CLICK, SH_COUNT };
 static shape_t g_shape[SH_COUNT];
 static lv_obj_t * g_img;
 static int g_cur = -1;
+static beleleu_cursor_hw_fn g_hw;
 
 static void make_shape(shape_t * s, const char * const * rows, int nrows, int hx, int hy, int scale)
 {
@@ -120,6 +121,8 @@ static void set_shape(int i)
 {
     if(i == g_cur) return;
     g_cur = i;
+    if(g_hw) g_hw((const uint32_t *)g_shape[i].dsc.data, (int)g_shape[i].dsc.header.w,
+                      (int)g_shape[i].dsc.header.h, g_shape[i].hot_x, g_shape[i].hot_y);
     lv_image_set_src(g_img, &g_shape[i].dsc);
     /* o LVGL posiciona o cursor na ponta do mouse; o hotspot e compensado
      * com translate (redesenho correto, sem objeto extra) */
@@ -137,6 +140,7 @@ lv_obj_t * beleleu_cursor_create(void)
 
     g_img = lv_image_create(lv_layer_sys());
     lv_obj_remove_flag(g_img, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    if(g_hw) lv_obj_add_flag(g_img, LV_OBJ_FLAG_HIDDEN);
     set_shape(SH_ARROW);
     return g_img;
 }
@@ -151,9 +155,19 @@ static lv_obj_t * hover_target(lv_point_t * p)
     return o;
 }
 
+void beleleu_cursor_use_hw(beleleu_cursor_hw_fn fn)
+{
+    g_hw = fn;
+    if(!g_img) return;           /* beleleu_cursor_create aplica depois */
+    lv_obj_add_flag(g_img, LV_OBJ_FLAG_HIDDEN);
+    int cur = g_cur;
+    g_cur = -1;
+    if(cur >= 0) set_shape(cur);
+}
+
 void beleleu_cursor_show(bool show)
 {
-    if(!g_img) return;
+    if(!g_img || g_hw) return;   /* com o cursor do compositor a imagem fica escondida */
     if(show) lv_obj_remove_flag(g_img, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(g_img, LV_OBJ_FLAG_HIDDEN);
 }

@@ -85,6 +85,16 @@ static struct {
     struct wl_callback * frame_cb;  /* o compositor avisa quando quer o proximo quadro */
     long frame_t;
     bool kick;
+    bool gate;                   /* quadro liberado pela tela, esperando a vez */
+    int64_t next_us;             /* inicio do proximo quadro (60 por segundo fixos) */
+
+    /* cursor desenhado pelo compositor (no VirtualBox vira o do host) */
+    struct wl_surface * cur_surf;
+    uint32_t enter_serial;
+    bool ptr_in;
+    bool cur_set;
+    int cur_hx, cur_hy;
+    struct { const uint32_t * src; struct wl_buffer * wb; } cur_cache[4];
     lv_display_t * disp;
 
     bool lost;
@@ -100,6 +110,13 @@ static struct {
     bool axis_discrete_seen;
     double axis_acc;
 } W = { .rep_rate = 25, .rep_delay = 400, .cursor_vis = -1 };
+
+static int64_t now_us(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
 
 static long now_ms(void)
 {
@@ -252,13 +269,17 @@ static void p_enter(void * d, struct wl_pointer * p, uint32_t serial, struct wl_
 {
     LV_UNUSED(d);
     LV_UNUSED(s);
-    wl_pointer_set_cursor(p, serial, NULL, 0, 0);   /* a interface desenha o proprio cursor */
+    W.enter_serial = serial;
+    W.ptr_in = true;
+    if(W.cur_set) wl_pointer_set_cursor(p, serial, W.cur_surf, W.cur_hx, W.cur_hy);
+    else wl_pointer_set_cursor(p, serial, NULL, 0, 0);
     W.cursor_vis = 1;
     q_push(EV_MOTION, wl_fixed_to_int(x), wl_fixed_to_int(y));
 }
 static void p_leave(void * d, struct wl_pointer * p, uint32_t serial, struct wl_surface * s)
 {
     LV_UNUSED(d); LV_UNUSED(p); LV_UNUSED(serial); LV_UNUSED(s);
+    W.ptr_in = false;
     W.cursor_vis = 0;                                /* o cursor do labwc assume */
     q_push(EV_LEAVE_PTR, 0, 0);
 }
@@ -549,13 +570,27 @@ static void refr_hold(bool hold)
     }
 }
 
+#define FRAME_US 16667          /* 60 quadros por segundo, em passo fixo */
+
+/* libera o proximo quadro quando a tela ja pediu e chegou a vez dele:
+ * passo constante = movimento uniforme (desenhar a 120 com o mouse a 100
+ * deixava cada quadro andar um tanto diferente) */
+static void pace_check(void)
+{
+    if(W.frame_cb || !W.gate) return;
+    if(now_us() + 1000 < W.next_us) return;
+    W.gate = false;
+    refr_hold(false);
+}
+
 static void frame_done(void * d, struct wl_callback * cb, uint32_t t)
 {
     LV_UNUSED(d); LV_UNUSED(t);
     wl_callback_destroy(cb);
     if(cb == W.frame_cb) {
         W.frame_cb = NULL;
-        refr_hold(false);
+        W.gate = true;
+        pace_check();
     }
 }
 
@@ -587,6 +622,9 @@ static void present(void)
     W.frame_cb = wl_surface_frame(W.surf);
     wl_callback_add_listener(W.frame_cb, &FRAME_LISTENER, NULL);
     W.frame_t = now_ms();
+    int64_t tu = now_us();
+    if(W.next_us == 0 || tu - W.next_us > FRAME_US) W.next_us = tu;   /* atrasou: recomeca o passo */
+    W.next_us += FRAME_US;
     wl_surface_commit(W.surf);
     W.buf[b].busy = true;
     wl_display_flush(W.dpy);
@@ -602,6 +640,51 @@ static void flush_cb(lv_display_t * disp, const lv_area_t * a, uint8_t * px)
         if(lv_display_flush_is_last(disp)) present();
     }
     lv_display_flush_ready(disp);
+}
+
+/* ----------------------------------------------------------- cursor */
+
+static struct wl_buffer * cursor_buffer(const uint32_t * px, int w, int h)
+{
+    for(int i = 0; i < 4; i++)
+        if(W.cur_cache[i].src == px) return W.cur_cache[i].wb;
+    size_t size = (size_t)w * (size_t)h * 4;
+    int fd = shm_file(size);
+    if(fd < 0) return NULL;
+    uint8_t * mem = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if(mem == MAP_FAILED) {
+        close(fd);
+        return NULL;
+    }
+    memcpy(mem, px, size);       /* 0xAARRGGBB, alfa 0 ou 255: ja e pre-multiplicado */
+    munmap(mem, size);
+    struct wl_shm_pool * pool = wl_shm_create_pool(W.shm, fd, (int32_t)size);
+    struct wl_buffer * wb = wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, WL_SHM_FORMAT_ARGB8888);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    for(int i = 0; i < 4; i++)
+        if(!W.cur_cache[i].src) {
+            W.cur_cache[i].src = px;
+            W.cur_cache[i].wb = wb;
+            break;
+        }
+    return wb;
+}
+
+/* troca a forma do cursor do compositor (chamado pelo cursor.c) */
+static void cursor_shape(const uint32_t * px, int w, int h, int hx, int hy)
+{
+    if(W.lost || !W.cur_surf) return;
+    struct wl_buffer * wb = cursor_buffer(px, w, h);
+    if(!wb) return;
+    wl_surface_attach(W.cur_surf, wb, 0, 0);
+    wl_surface_damage_buffer(W.cur_surf, 0, 0, w, h);
+    wl_surface_commit(W.cur_surf);
+    W.cur_hx = hx;
+    W.cur_hy = hy;
+    W.cur_set = true;
+    if(W.ptr && W.ptr_in) wl_pointer_set_cursor(W.ptr, W.enter_serial, W.cur_surf, hx, hy);
+    wl_display_flush(W.dpy);
 }
 
 /* --------------------------------------------------------- publico */
@@ -621,6 +704,7 @@ bool wlb_connect(int32_t * w, int32_t * h)
     if(!W.ftm) LV_LOG_WARN("compositor sem wlr-foreign-toplevel: a dock nao vera janelas de outros apps");
 
     W.surf = wl_compositor_create_surface(W.comp);
+    W.cur_surf = wl_compositor_create_surface(W.comp);
     W.xsurf = xdg_wm_base_get_xdg_surface(W.wm, W.surf);
     xdg_surface_add_listener(W.xsurf, &XS_LISTENER, NULL);
     W.top = xdg_surface_get_toplevel(W.xsurf);
@@ -662,6 +746,7 @@ lv_display_t * wlb_display_create(void)
     lv_display_set_flush_cb(d, flush_cb);
     W.disp = d;
     ui_xw_set_ops(&XW_OPS);
+    beleleu_cursor_use_hw(cursor_shape);
     return d;
 }
 
@@ -691,6 +776,11 @@ int wlb_timeout(int ms)
         if(left < ms) ms = (int)left;
     }
     if(W.present_pending && ms > 4) ms = 4;
+    if(W.gate && !W.frame_cb) {
+        int64_t left = (W.next_us - now_us() + 999) / 1000;
+        if(left < 1) left = 1;
+        if(left < ms) ms = (int)left;
+    }
     if(!W.rep_key) return ms;
     long left = W.rep_next - now_ms();
     if(left < 1) left = 1;
@@ -714,8 +804,9 @@ void wlb_after_poll(bool readable)
     if(W.frame_cb && now_ms() - W.frame_t > FRAME_MAX_MS) {
         wl_callback_destroy(W.frame_cb);
         W.frame_cb = NULL;
-        refr_hold(false);
+        W.gate = true;
     }
+    pace_check();
 
     /* repeticao de tecla */
     if(W.rep_key && W.rep_rate > 0) {
