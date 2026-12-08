@@ -608,8 +608,7 @@ static void stats_frame(int64_t t_start, int64_t t_copied, int64_t t_end)
     if(t_end - W.st_t0 >= 1000000) {
         if(W.st_n >= 10)
             fprintf(stderr, "[wl] %d quadros/s | desenho med %.1f max %.1f ms | copia max %.1f ms | "
-                    "espera tela max %.1f ms | maior intervalo %.1f ms
-", W.st_n,
+                    "espera tela max %.1f ms | maior intervalo %.1f ms\n", W.st_n,
                     W.st_render_sum / 1000.0 / W.st_n, W.st_render_max / 1000.0, W.st_copy_max / 1000.0,
                     W.st_wait_max / 1000.0, W.st_gap_max / 1000.0);
         W.st_t0 = t_end;
