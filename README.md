@@ -84,41 +84,41 @@ Phase 2 — Core System
 
 Phase 3 — Graphical Environment
 
-    Choose and prepare the graphical system
+    ✅Choose and prepare the graphical system
 
-    Enable graphics support in the kernel
+    ✅Enable graphics support in the kernel
 
-    Get the first graphical output on screen
+    ✅Get the first graphical output on screen
 
-    Start developing the beleleuOS desktop
+    ✅Start developing the beleleuOS desktop
 
 Phase 4 — Desktop Design
 
-    Original dock and top panel
+    ✅Original dock and top panel
 
-    Windows, icons and themes
+    ✅Windows, icons and themes
 
-    Desktop experience
+    ✅Desktop experience
 
 Phase 5 — Applications
 
-    Package format and package manager
+    ✅Package format and package manager
 
-    pplication compatibility
+    ✅application compatibility
 
-    Explore Wine and Steam/Proton support
+    ✅Explore Wine and Steam/Proton support
 
 Phase 6 — Distribution
 
-    Build a bootable ISO
+    ✅Build a bootable ISO
 
-    Create an installer
+    ✅Create an installer
 
     Test on QEMU and physical hardware
 
 Project progress
 
-Current phase: Phase 3 — Graphical Environment
+Current phase: Phase 6 — Graphical Environment
 
 beleleuOS has completed its initial core system milestone. The next step is
 bringing graphics to the system and creating its first visual interface.
